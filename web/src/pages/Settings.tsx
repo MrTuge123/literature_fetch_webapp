@@ -43,10 +43,29 @@ function SettingsForm({ me }: { me: Me }) {
     setNotice({ kind: "error", text: errorText(e), fields });
   }
 
+  const pendingKey = `litfetch:pending-settings:${me.id}`;
+  function syncpending(){
+    k = localStorage.getItem(pendingKey)
+    
+  }
   const onSave = handleSubmit(async (values) => {
+    
+    const payload = toApi(values)
     setNotice(null);
+    try{ 
+      localStorage.setItem(pendingKey, JSON.stringify(payload))
+      setNotice({kind: "info", text: "Saved on this device, sync pending."})
+    } catch {
+    }
+   
+    
     try {
-      const r = await api<{ settings: ApiSettings }>("PUT", "/me/preferences", toApi(values));
+      const r = await api<{ settings: ApiSettings }>("PUT", "/me/preferences", payload);
+      try {
+        localStorage.removeItem(pendingKey)
+      } catch (e) {
+        console.warn("Couldn't clear pending settings entry.", e);
+      }
       reset(fromApi(r.settings));
       await refreshMe();
       setNotice({ kind: "success", text: "Saved." });
@@ -203,8 +222,15 @@ function SettingsForm({ me }: { me: Me }) {
         ))}
         <div>
           <label className="label" htmlFor="min_relevance">Minimum relevance: {Number.isNaN(minRelevance) ? 0 : minRelevance} / 10</label>
-          <input id="min_relevance" type="range" min={0} max={10} step={1} className="w-full"
-            {...register("ranking.min_relevance", { valueAsNumber: true })} />
+          {/* A Controller, not register(): a range input with no value attribute shows its midpoint (5),
+              and register() takes that as "edited before the form was ready" and keeps 5 over the saved value. */}
+          <Controller control={control} name="ranking.min_relevance"
+            render={({ field }) => (
+              <input id="min_relevance" type="range" min={0} max={10} step={1} className="w-full"
+                name={field.name} ref={field.ref} onBlur={field.onBlur}
+                value={Number.isFinite(field.value) ? field.value : 0}
+                onChange={(e) => field.onChange(e.target.valueAsNumber)} />
+            )} />
           <p className="hint">Papers the AI model scores below this are left out. 0 keeps everything.</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -237,15 +263,6 @@ function SettingsForm({ me }: { me: Me }) {
         <Webhook me={me} onRemoved={() => setValue("delivery.slack", false)} />
       </Section>
 
-      {notice && (
-        <Alert kind={notice.kind}>
-          {notice.text}
-          {notice.fields && notice.fields.length > 1 && (
-            <ul className="mt-1 list-disc pl-5">{notice.fields.map((f) => <li key={f}>{f}</li>)}</ul>
-          )}
-        </Alert>
-      )}
-
       <div className="sticky bottom-0 -mx-4 flex flex-wrap gap-3 border-t border-slate-200 bg-slate-50/95 px-4 py-3">
         <button type="submit" className="btn btn-primary" disabled={isSubmitting || (!isDirty && !!me.settings)}>
           {isSubmitting ? "Saving…" : "Save"}
@@ -258,6 +275,16 @@ function SettingsForm({ me }: { me: Me }) {
           {busy === "test" ? "Sending…" : "Send test"}
         </button>
         {isDirty && <span className="self-center text-xs text-amber-700">Unsaved changes</span>}
+        {notice && (
+        <div className='w-full'>
+          <Alert kind={notice.kind}>
+            {notice.text}
+            {notice.fields && notice.fields.length > 1 && (
+              <ul className="mt-1 list-disc pl-5">{notice.fields.map((f) => <li key={f}>{f}</li>)}</ul>
+            )}
+          </Alert>
+        </div>
+      )}
       </div>
 
       {preview && <PreviewBox result={preview} />}
