@@ -1,9 +1,9 @@
 // The preferences form (React Hook Form + Zod), the Slack webhook, Preview and Send test.
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useState } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { Link } from "react-router";
-import { api, errorText, type Me, type PreviewResult, type TestResult } from "../api";
+import { api, ApiError, errorText, type Me, type PreviewResult, type TestResult } from "../api";
 import { useAuth } from "../auth";
 import TagInput from "../components/TagInput";
 import { Alert, Loading, Section } from "../components/ui";
@@ -44,10 +44,67 @@ function SettingsForm({ me }: { me: Me }) {
   }
 
   const pendingKey = `litfetch:pending-settings:${me.id}`;
-  function syncpending(){
-    k = localStorage.getItem(pendingKey)
-    
-  }
+  const syncingRef = useRef(false);
+  const [isSyncing, setIsSyncing] = useState(false)
+  const syncPending = useCallback(async (): Promise<ApiSettings | null> => {
+    if (syncingRef.current) return null;
+
+    syncingRef.current = true;
+    setIsSyncing(true);
+
+    try {
+      const raw = localStorage.getItem(pendingKey);
+      if (raw === null) return null;
+
+      const payload = JSON.parse(raw) as ApiSettings;
+      const { settings } = await api<{ settings: ApiSettings }>(
+        "PUT",
+        "/me/preferences",
+        payload,
+      );
+
+      try {
+        // A newer draft may have replaced this one while the PUT was in flight.
+        if (localStorage.getItem(pendingKey) === raw) {
+          localStorage.removeItem(pendingKey);
+        }
+      } catch (e) {
+        console.warn("Couldn't clear pending settings entry.", e);
+      }
+
+      await refreshMe();
+      setNotice({ kind: "success", text: "Saved." });
+      return settings;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 0) {
+        setNotice({
+          kind: "info",
+          text: "Saved on this device. Sync pending.",
+        });
+      } else {
+        setNotice({ kind: "error", text: errorText(e) });
+      }
+      return null;
+    } finally {
+      syncingRef.current = false;
+      setIsSyncing(false);
+    }
+  }, [pendingKey, refreshMe]);
+
+  useEffect(() => {
+    const sync = () => {
+      void syncPending();
+    };
+
+    window.addEventListener("online", sync);
+
+    if (navigator.onLine) {
+      sync();
+    }
+
+    return () => window.removeEventListener("online", sync);
+  }, [syncPending]);
+
   const onSave = handleSubmit(async (values) => {
     
     const payload = toApi(values)
@@ -57,8 +114,10 @@ function SettingsForm({ me }: { me: Me }) {
       setNotice({kind: "info", text: "Saved on this device, sync pending."})
     } catch {
     }
-   
     
+    const saved = await syncPending();
+    if (saved) reset(fromApi(saved));
+
     try {
       const r = await api<{ settings: ApiSettings }>("PUT", "/me/preferences", payload);
       try {
