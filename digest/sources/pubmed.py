@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 
 import requests
 
-from digest import env, paper
+from digest import env, paper, usage
 
 NAME = "PubMed"
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
@@ -23,6 +23,8 @@ def build_query(sub, query):
 
 
 def search(sub, query, since, limit):
+    api_key = _key()
+    usage.record_call("pubmed")
     r = requests.get(f"{EUTILS}/esearch.fcgi", params={
         "db": "pubmed",
         "term": build_query(sub, query),
@@ -31,7 +33,7 @@ def search(sub, query, since, limit):
         "retmax": limit,
         "sort": sub.get("pubmed_sort", "relevance"),
         "retmode": "json",
-        "api_key": _key(),
+        "api_key": api_key,
     }, timeout=30)
     r.raise_for_status()
     pmids = r.json()["esearchresult"]["idlist"]
@@ -50,9 +52,11 @@ def co_first_authors(authors):
 
 
 def fetch_details(pmids):
+    api_key = _key()
+    usage.record_call("pubmed")
     r = requests.post(f"{EUTILS}/efetch.fcgi", data={
         "db": "pubmed", "id": ",".join(pmids), "retmode": "xml",
-        "api_key": _key(),
+        "api_key": api_key,
     }, timeout=60)
     r.raise_for_status()
     root = ET.fromstring(r.content)

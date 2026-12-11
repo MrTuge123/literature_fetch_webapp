@@ -40,7 +40,12 @@ def test_use_swaps_the_backend_for_every_reader(secrets):
 
 def test_llm_key_comes_from_the_backend(secrets, monkeypatch):
     seen = {}
-    monkeypatch.setattr(llm, "OpenAI", lambda api_key, base_url: seen.update(key=api_key, url=base_url) or object())
+    def client(api_key, base_url, http_client):
+        http_client.close()
+        seen.update(key=api_key, url=base_url)
+        return object()
+
+    monkeypatch.setattr(llm, "OpenAI", client)
     monkeypatch.setattr(llm, "_client", None)
     monkeypatch.setattr(llm, "_provider", llm.PROVIDERS["groq"])
     llm._llm()

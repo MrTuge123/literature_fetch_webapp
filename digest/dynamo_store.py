@@ -6,6 +6,7 @@ Items (PK = USER#<subscriber id>):
     SK = PREFS               {"name", "settings": <Preferences.to_sub() minus id/file>, "updated_at"}
     SK = SEEN#<paper id>     {"sent_at", "ttl"}   one per ID (PMID, DOI, arxiv:..., title:...)
     SK = HIST#<paper id>     {"record": <digest.history.record>}   id = the record's smallest ID
+    SK = DIGEST#<time>#<id>  {"usage", "ttl"}   one measurement per digest attempt
     SK = QUOTA#<what>#<day>  {"count", "ttl"}   per-user daily limits (e.g. test messages)
 Invites (PK = INVITE#<code>, SK = META): {"created_by", "note", "expires_at", "used_by", "used_at"}
 Invite requests (PK = INVREQ#<email>, SK = META): {"email", "name", "note", "status", "requested_at",
@@ -20,18 +21,20 @@ import json
 import os
 import time
 from decimal import Decimal
+from uuid import uuid4
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from digest import history
+from digest import history, usage
 from digest.prefs import Preferences
 
 DEFAULT_TABLE = "LitFetch"
 REGION = "us-east-2"
 SEEN_TTL_DAYS = 400        # longer than any days_back (max 365), so an expired ID can't come back in a search
+DIGEST_USAGE_TTL_DAYS = 90
 # Provisioned capacity throttles bursts (e.g. the migration); back off and retry instead of failing.
 RETRIES = Config(retries={"max_attempts": 12, "mode": "adaptive"})
 
@@ -71,6 +74,7 @@ class DynamoStore:
         session = session or boto3.Session()
         name = table_name or os.getenv("LITFETCH_TABLE") or DEFAULT_TABLE
         self.table = session.resource("dynamodb", region_name=region, config=RETRIES).Table(name)
+        usage.count_boto_calls(self.table.meta.client, "dynamodb")
 
     def _query(self, sid, prefix):
         """Every item of this subscriber whose SK starts with prefix ("" = all of them), all pages."""
@@ -111,6 +115,12 @@ class DynamoStore:
 
     def save_history(self, sid, ranked, posted):
         self.merge_history(sid, history.new_records(ranked, posted))
+
+    def save_digest_usage(self, sid, report):
+        self.table.put_item(Item={"PK": _pk(sid),
+                                  "SK": f"DIGEST#{report['started_at']}#{uuid4()}",
+                                  "usage": report,
+                                  "ttl": int(time.time()) + DIGEST_USAGE_TTL_DAYS * 86400})
 
     def merge_history(self, sid, records):
         """Add records with the same merge rule as the history/ files (digest.history.combine).

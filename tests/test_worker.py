@@ -8,6 +8,7 @@ import pytest
 from api import worker
 from digest import env
 from digest.dynamo_store import DynamoStore
+from digest.sources import pubmed
 from digest.ssm_secrets import ParameterStoreSecrets
 from tests.test_pipeline import A, B, WEBHOOK, prefs, world  # noqa: F401  (world is a fixture)
 
@@ -73,3 +74,45 @@ def test_end_to_end_with_the_real_pipeline(lambda_env, world):
     assert url == WEBHOOK and A["title"] in text
     from digest import paper
     assert DynamoStore().load_seen("lab") == paper.ids(A) | paper.ids(B)
+
+
+def test_usage_tracks_sqs_age_and_calls_in_source_threads(lambda_env, monkeypatch, capsys):
+    class EmptyPubMed:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"esearchresult": {"idlist": []}}
+
+    monkeypatch.setattr(pubmed.requests, "get", lambda *args, **kwargs: EmptyPubMed())
+    event = {"Records": [{"messageId": "m1", "body": json.dumps({"user": "lab", "dry_run": False}),
+                          "attributes": {"SentTimestamp": "1"}}]}
+    assert worker.handler(event, None) == {"batchItemFailures": []}
+    worker.handler({"user": "lab"}, None)
+
+    logs = [json.loads(line) for line in capsys.readouterr().out.splitlines()
+            if line.startswith('{"event": "digest_usage"')]
+    queued, direct = logs
+    assert queued["queue_age_ms"] > 0 and direct["queue_age_ms"] is None
+    assert queued["duration_ms"] >= 0
+    assert queued["input_tokens"] == queued["output_tokens"] == 0
+    assert queued["api_calls"]["pubmed"] == direct["api_calls"]["pubmed"] == 1
+    assert queued["api_calls"]["dynamodb"] >= 1
+    assert queued["api_calls"]["ssm"] == 1 and "ssm" not in direct["api_calls"]
+    (item,) = DynamoStore()._query("lab", "DIGEST#")
+    assert item["usage"] == {k: v for k, v in queued.items() if k not in ("event", "user")}
+    assert item["ttl"] > 0
+
+
+def test_persists_failed_attempt_without_suppressing_sqs_retry(lambda_env, monkeypatch):
+    def fail(*args, **kwargs):
+        raise RuntimeError("source unavailable")
+
+    monkeypatch.setattr(worker, "run_subscriber", fail)
+    job = json.dumps({"user": "lab", "dry_run": False})
+    event = {"Records": [{"messageId": "m1", "body": job}]}
+    expected = {"batchItemFailures": [{"itemIdentifier": "m1"}]}
+    assert worker.handler(event, None) == expected
+    assert worker.handler(event, None) == expected
+    items = DynamoStore()._query("lab", "DIGEST#")
+    assert [item["usage"]["status"] for item in items] == ["error", "error"]

@@ -1,7 +1,7 @@
 """WeCom (企业微信) group-bot webhook."""
 import requests
 
-from digest import paper
+from digest import paper, usage
 from digest.notify.format import (CONNECTIONS_TITLE, ZH_LABEL, connection_lines, date_range, digest_title,
                                   impact_line, stats_line)
 
@@ -37,6 +37,7 @@ def build(top, sub, context=None):
 
 
 def send(url, text):
+    usage.record_call("wecom")
     r = requests.post(url, json={"msgtype": "markdown", "markdown": {"content": text}}, timeout=30)
     r.raise_for_status()
     if r.json().get("errcode") != 0:            # WeCom reports errors in the reply, with HTTP 200

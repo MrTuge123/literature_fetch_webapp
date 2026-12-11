@@ -26,7 +26,7 @@ import time
 from email.message import EmailMessage
 from email.utils import formataddr
 
-from digest import env, paper
+from digest import env, paper, usage
 from digest.notify.format import (CONNECTIONS_TITLE, ZH_LABEL, connection_lines, date_range, digest_title,
                                   impact_line, stats_line)
 
@@ -223,7 +223,9 @@ def send(recipients, msg):
 
 def _ses_client():
     import boto3
-    return boto3.client("sesv2", region_name=os.getenv("AWS_REGION", "us-east-2"))
+    client = boto3.client("sesv2", region_name=os.getenv("AWS_REGION", "us-east-2"))
+    usage.count_boto_calls(client, "sesv2")
+    return client
 
 
 def _send_ses(recipients, msg):
@@ -261,6 +263,7 @@ def _send_smtp(recipients, msg):
     attempts = [(p, wait) for wait in (0, 15) for p in ports]     # every port, then again after 15 s
     for i, (p, wait) in enumerate(attempts):
         time.sleep(wait if p == ports[0] else 0)
+        usage.record_call("smtp")
         try:
             with _connect(host, p, ctx) as server:
                 server.login(user, password)

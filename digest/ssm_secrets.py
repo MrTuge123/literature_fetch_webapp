@@ -11,6 +11,8 @@ import time
 
 import boto3
 
+from digest import usage
+
 DEFAULT_PREFIX = "/litfetch/"
 REGION = "us-east-2"
 
@@ -20,6 +22,7 @@ class ParameterStoreSecrets:
         prefix = prefix or os.getenv("LITFETCH_SSM_PREFIX") or DEFAULT_PREFIX
         self.prefix = prefix if prefix.endswith("/") else prefix + "/"
         self._ssm = (session or boto3.Session()).client("ssm", region_name=region)
+        usage.count_boto_calls(self._ssm, "ssm")
         self._values = None
         self._loaded_at = 0.0
 

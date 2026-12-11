@@ -5,7 +5,7 @@ import datetime as dt
 
 import requests
 
-from digest import paper
+from digest import paper, usage
 
 NAME = "Europe PMC"
 URL = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
@@ -17,6 +17,7 @@ def search(sub, query, since, limit):
     date_field = ((sub.get("sources") or {}).get("europepmc") or {}).get("date_field", "FIRST_PDATE")
     today = dt.date.today()
     q = f"({query}) AND {date_field}:[{since.isoformat()} TO {today.isoformat()}]"
+    usage.record_call("europepmc")
     r = requests.get(URL, params={"query": q, "format": "json", "resultType": "core",
                                   "pageSize": min(limit, 1000)}, timeout=60)
     r.raise_for_status()

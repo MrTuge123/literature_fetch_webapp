@@ -111,10 +111,11 @@ function SettingsForm({ me }: { me: Me }) {
     setNotice(null);
     try{ 
       localStorage.setItem(pendingKey, JSON.stringify(payload))
-      setNotice({kind: "info", text: "Saved on this device, sync pending."})
     } catch {
+      return
     }
-    
+    setNotice({kind: "info", text: "Saved on this device, sync pending."})
+
     const saved = await syncPending();
     if (saved) reset(fromApi(saved));
 

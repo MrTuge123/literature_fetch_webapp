@@ -10,9 +10,9 @@ import os
 import time
 
 import yaml
-from openai import BadRequestError, OpenAI, RateLimitError
+from openai import BadRequestError, DefaultHttpxClient, OpenAI, RateLimitError
 
-from digest import env
+from digest import env, usage
 
 PROVIDERS = {
     "kimi": {"name": "Kimi", "key": "MOONSHOT_API_KEY", "base_url": "https://api.moonshot.ai/v1",
@@ -60,7 +60,11 @@ def _llm():
         key = env.get(p["key"])
         if not key:
             raise RuntimeError(f"{p['key']} is not set (in .env or the GitHub secrets)")
-        _client = OpenAI(api_key=key, base_url=p["base_url"])
+        # A request hook also sees the SDK's internal retries.
+        http_client = DefaultHttpxClient(event_hooks={"request": [
+            lambda request: usage.record_call(p["name"].lower()),
+        ]})
+        _client = OpenAI(api_key=key, base_url=p["base_url"], http_client=http_client)
     return _client
 
 
@@ -103,6 +107,7 @@ def _complete(system, user, model, max_tokens=None, thinking=True):
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
                 **extra,
             )
+            usage.record_llm_response(getattr(r, "usage", None))
             return (r.choices[0].message.content or "").strip(), r.choices[0].finish_reason
         except BadRequestError as e:
             if "extra_body" in extra and "thinking" in str(e):     # this model can't turn reasoning off:

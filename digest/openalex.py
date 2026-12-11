@@ -9,7 +9,7 @@ import unicodedata
 
 import requests
 
-from digest import env
+from digest import env, usage
 from digest import paper as _paper
 
 BASE = "https://api.openalex.org"
@@ -22,6 +22,7 @@ def _get(path, **params):
     key = env.get("OPENALEX_API_KEY")          # read per call, not at import
     if key:
         params["api_key"] = key
+    usage.record_call("openalex")
     r = session.get(f"{BASE}/{path}", params=params, timeout=30)
     if r.status_code == 404:
         return None

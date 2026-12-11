@@ -6,7 +6,7 @@ import time
 
 import requests
 
-from digest import env, paper
+from digest import env, paper, usage
 
 NAME = "Semantic Scholar"
 URL = "https://api.semanticscholar.org/graph/v1/paper/search"
@@ -20,6 +20,7 @@ def search(sub, query, since, limit):
     params = {"query": query, "fields": FIELDS, "limit": min(limit, 100),
               "publicationDateOrYear": f"{since.isoformat()}:{dt.date.today().isoformat()}"}
     for attempt in range(4):
+        usage.record_call("semantic_scholar")
         r = requests.get(URL, params=params, headers=headers, timeout=60)
         if r.status_code == 429 and attempt < 3:        # rate limited: wait 5, 10, 20 s
             time.sleep(5 * 2 ** attempt)

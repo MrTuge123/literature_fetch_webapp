@@ -36,6 +36,23 @@ Options for the backend stack:
 | `LitFetchWeb` | Private S3 bucket (Block Public Access, HTTPS only) holding `web/dist`, read only by CloudFront distribution (Origin Access Control). HTTPS, security headers, price class 100, unknown paths → `index.html` (SPA routing). `assets/` cached a year, `index.html` never cached and invalidated on deploy. Outputs `WebUrl`. |
 | `LitFetchBackend` | `litfetch-weekly` schedule (Mon 7:00 New York, off until M9) → `litfetch-dispatch` Lambda → `litfetch-jobs.fifo` queue (failed twice → `litfetch-jobs-failed.fifo`) → `litfetch-worker` Lambda (one user at a time). `litfetch-alerts` SNS topic + 3 alarms (failed job, dispatch error, posting failed). |
 
+### Digest usage
+
+The worker records one `digest_usage` event per attempt in `/aws/lambda/litfetch-worker` and saves
+the same measurements in the existing DynamoDB table for 90 days. Dry runs log usage without writing
+to DynamoDB. `queue_age_ms` is time since SQS accepted the message, including any prior retry delay.
+Direct invocations leave it blank. Reported tokens come from successful LLM responses. Request counts
+include attempted calls, even when a provider rejects or fails a request.
+
+In CloudWatch Logs Insights, select the worker log group and run:
+
+```sql
+fields @timestamp, duration_ms, queue_age_ms, input_tokens, output_tokens,
+       api_calls.groq, api_calls.pubmed, api_calls.openalex, status
+| filter event = "digest_usage"
+| sort @timestamp desc
+```
+
 **Email (SES):** both Lambdas send email through Amazon SES (`litfetch_infra/ses.py`), from the
 address in Parameter Store `/litfetch/SES_FROM`, which must be verified in SES (us-east-2):
 

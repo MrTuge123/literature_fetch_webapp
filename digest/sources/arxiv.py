@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 
 import requests
 
-from digest import paper
+from digest import paper, usage
 
 NAME = "arXiv"
 URL = "https://export.arxiv.org/api/query"
@@ -16,6 +16,7 @@ NS = {"a": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/ato
 def search(sub, query, since, limit):
     end = dt.date.today() + dt.timedelta(days=1)
     q = f"({query}) AND submittedDate:[{since:%Y%m%d}0000 TO {end:%Y%m%d}0000]"
+    usage.record_call("arxiv")
     r = requests.get(URL, params={"search_query": q, "start": 0, "max_results": limit,
                                   "sortBy": "relevance", "sortOrder": "descending"}, timeout=60)
     r.raise_for_status()

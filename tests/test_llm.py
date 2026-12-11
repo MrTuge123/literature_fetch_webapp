@@ -5,7 +5,7 @@ import httpx
 import pytest
 from openai import BadRequestError
 
-from digest import llm
+from digest import llm, usage
 
 
 class FakeClient:
@@ -67,3 +67,29 @@ def test_other_bad_requests_still_fail(use):
     use("kimi", FakeClient(first_error=bad_request("context length exceeded")))
     with pytest.raises(BadRequestError):
         llm.ask_json("sys", "user", "kimi-k2.6", thinking=False)
+
+
+def test_usage_counts_sdk_retries_and_reported_tokens(monkeypatch):
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(429, headers={"retry-after-ms": "1"}, json={"error": "rate limited"})
+        tokens = {"prompt_tokens": 15, "completion_tokens": 5, "total_tokens": 20,
+                  "prompt_tokens_details": {"cached_tokens": 3}} if len(calls) == 2 else None
+        return httpx.Response(200, json={"choices": [{"message": {"content": "answer"},
+                                                     "finish_reason": "stop"}], "usage": tokens})
+
+    monkeypatch.setattr(llm, "_provider", llm.PROVIDERS["groq"])
+    monkeypatch.setattr(llm, "_client", None)
+    monkeypatch.setattr(llm.env, "get", lambda key: "mock-key")
+    monkeypatch.setattr(llm, "DefaultHttpxClient",
+                        lambda **kwargs: httpx.Client(transport=httpx.MockTransport(respond), **kwargs))
+    with llm._llm(), usage.capture() as measurement:
+        assert llm.ask("sys", "user", "openai/gpt-oss-120b") == "answer"
+        assert llm.ask("sys", "user", "openai/gpt-oss-120b") == "answer"
+    report = measurement.snapshot(None)
+    assert report["api_calls"] == {"groq": 3}
+    assert report["input_tokens"] == 15 and report["output_tokens"] == 5
+    assert report["cached_input_tokens"] == 3 and report["llm_responses_without_usage"] == 1

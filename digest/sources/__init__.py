@@ -8,6 +8,7 @@ Check what each source returns for a subscriber (no ranking, no Kimi, no posting
 """
 import datetime as dt
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 
 from digest import paper, query
 from digest.sources import arxiv, europepmc, openalex, pubmed, semantic_scholar
@@ -93,7 +94,7 @@ def search_all(sub):
 
     results, report = {}, {}
     with ThreadPoolExecutor(max_workers=len(srcs)) as pool:
-        futures = {key: pool.submit(run, key) for key in srcs}
+        futures = {key: pool.submit(copy_context().run, run, key) for key in srcs}
         for key, f in futures.items():
             try:
                 results[key] = f.result()

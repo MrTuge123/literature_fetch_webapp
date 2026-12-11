@@ -1,7 +1,7 @@
 """Slack incoming webhook."""
 import requests
 
-from digest import paper
+from digest import paper, usage
 from digest.notify.format import (CONNECTIONS_TITLE, ZH_LABEL, connection_lines, date_range, digest_title,
                                   impact_line, stats_line)
 
@@ -33,5 +33,6 @@ def build(top, sub, context=None):
 
 
 def send(url, text):
+    usage.record_call("slack")
     r = requests.post(url, json={"text": text}, timeout=30)
     r.raise_for_status()

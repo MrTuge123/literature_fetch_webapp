@@ -14,7 +14,9 @@ import json
 import os
 import traceback
 
-from digest import env
+from botocore.exceptions import BotoCoreError, ClientError
+
+from digest import env, usage
 from digest.pipeline import run_subscriber
 
 _store = _secrets = None          # created on the first job, then reused while the Lambda is warm
@@ -36,20 +38,35 @@ def _dry_run(job):
     return os.getenv("LITFETCH_DRY_RUN_DEFAULT", "true").lower() != "false"
 
 
-def run_job(job):
+def run_job(job, sent_timestamp=None):
     """One subscriber's digest. Returns {"user", "dry_run", "failed": [chats that failed]}."""
     user = job.get("user") if isinstance(job, dict) else None
     if not user:
         raise ValueError('a job needs a user, e.g. {"user": "wang_lab"}')
-    store, secrets = _deps()
-    prefs = store.load_preferences(user)
-    if prefs is None:
-        raise LookupError(f"no settings (PREFS item) for user {user!r}")
     dry = _dry_run(job)
-    failed = run_subscriber(prefs, store, secrets, dry_run=dry)
-    if failed:
-        print(f"Warning: {user}: posting failed for {', '.join(failed)}")
-    return {"user": user, "dry_run": dry, "failed": failed}
+    status, prefs = "error", None
+    with usage.capture() as measurement:
+        try:
+            store, secrets = _deps()
+            prefs = store.load_preferences(user)
+            if prefs is None:
+                raise LookupError(f"no settings (PREFS item) for user {user!r}")
+            failed = run_subscriber(prefs, store, secrets, dry_run=dry)
+            status = "delivery_failed" if failed else "completed"
+            if failed:
+                print(f"Warning: {user}: posting failed for {', '.join(failed)}")
+            return {"user": user, "dry_run": dry, "failed": failed}
+        finally:
+            report = {**measurement.snapshot(sent_timestamp), "status": status, "dry_run": dry}
+            if prefs is not None:
+                report["model"] = prefs.model
+            print(json.dumps({"event": "digest_usage", "user": user, **report}))
+            if prefs is not None and not dry:
+                try:
+                    store.save_digest_usage(user, report)
+                except (BotoCoreError, ClientError) as error:
+                    # CloudWatch has the report. Don't retry a delivery over a failed metrics write.
+                    print(f"Warning: digest usage could not be saved ({type(error).__name__})")
 
 
 def handler(event, context):
@@ -57,7 +74,7 @@ def handler(event, context):
         failures = []
         for record in event["Records"]:
             try:
-                run_job(json.loads(record["body"]))
+                run_job(json.loads(record["body"]), record.get("attributes", {}).get("SentTimestamp"))
             except Exception:
                 traceback.print_exc()
                 failures.append({"itemIdentifier": record["messageId"]})

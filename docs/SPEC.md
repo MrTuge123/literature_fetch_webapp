@@ -53,6 +53,7 @@ One DynamoDB table, `LitFetch`, with keys `PK` and `SK`. Each user's items share
 | Preferences | `USER#<sub>` | `PREFS` | query or topic, interest, sources, journals, days\_back, max\_papers, ranking, outputs, chinese\_summary, updated\_at | `subscribers/<name>.yaml` |
 | Seen paper | `USER#<sub>` | `SEEN#<paper id>` | first\_sent\_at, ttl (auto-delete after 1 year) | `seen/<name>.json` |
 | Past digest | `USER#<sub>` | `DIGEST#<YYYY-MM-DD>` | papers, summaries, delivery status | `history/` |
+| Digest usage | `USER#<sub>` | `DIGEST#<UTC timestamp>#<uuid>` | provider token counts, API attempts, duration, SQS message age, outcome, 90-day TTL | CloudWatch also logs each attempt |
 | Invite | `INVITE#<code>` | `META` | created\_by, used\_by, expires\_at | — |
 
 - **Webhook URLs never go in the table.** Store each one in Parameter Store at `/litfetch/webhooks/<sub>` as a SecureString. The table only records that one exists.
@@ -143,7 +144,8 @@ The weekly run becomes one small job per user, because a Lambda stops after 15 m
 - [ ] Billing alarms at $1 and $5, plus an AWS Budget with email alerts
 - [ ] Serverless only: no EC2, RDS, NAT Gateway, or public IPv4 addresses
 - [ ] Cap active users at 30 in config until LLM cost is measured
-- [ ] Log each digest's LLM token count to the `DIGEST#` item; review monthly
+- [x] Log each digest's LLM token count to the `DIGEST#` item
+- [ ] Review digest usage monthly
 - [ ] CloudWatch log retention: 14 days
 - [ ] Before the Free plan's 6 months end, upgrade to the Paid plan so always-free services continue
 - [ ] `cdk destroy` tears everything down if you ever want to stop
