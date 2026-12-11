@@ -45,12 +45,10 @@ function SettingsForm({ me }: { me: Me }) {
 
   const pendingKey = `litfetch:pending-settings:${me.id}`;
   const syncingRef = useRef(false);
-  const [isSyncing, setIsSyncing] = useState(false)
   const syncPending = useCallback(async (): Promise<ApiSettings | null> => {
     if (syncingRef.current) return null;
 
     syncingRef.current = true;
-    setIsSyncing(true);
 
     try {
       const raw = localStorage.getItem(pendingKey);
@@ -87,7 +85,6 @@ function SettingsForm({ me }: { me: Me }) {
       return null;
     } finally {
       syncingRef.current = false;
-      setIsSyncing(false);
     }
   }, [pendingKey, refreshMe]);
 
