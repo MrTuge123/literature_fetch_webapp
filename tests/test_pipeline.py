@@ -6,7 +6,7 @@ import pytest
 import requests
 import yaml
 
-from digest import config, env, llm, notify, openalex, paper, relevance, sources, summarizer
+from digest import config, env, llm, notify, openalex, paper, ranking, relevance, sources, summarizer
 from digest.pipeline import run_subscriber
 from digest.prefs import Preferences
 
@@ -103,6 +103,43 @@ def test_papers_already_sent_are_skipped(world):
     run_subscriber(prefs(), store, FakeSecrets())
     assert A["title"] not in world["llm_batches"][0]
     assert store.saved[0]["ranked"] == ["10.1/b", "10.1/c"]
+
+
+@pytest.mark.parametrize("restricted, expected", [(False, ["10.1/a", "10.1/b"]), (True, ["10.1/b", "10.1/a"])])
+def test_preferred_author_roles_change_order_but_keep_candidates(world, monkeypatch, restricted, expected):
+    def candidates(sub):
+        middle = {**A, "authors": ["Another A", "Preferred P", "Third T"]}
+        first = {**B, "authors": ["Preferred P", "Another A"]}
+        return [middle, first, copy.deepcopy(C)], {"PubMed": 3}
+
+    monkeypatch.setattr(sources, "search_all", candidates)
+    sub = prefs().to_sub()
+    sub["ranking"].update(preferred_authors=["Preferred P"], preferred_author_roles_only=restricted,
+                          min_relevance=10)
+    store = FakeStore()
+    run_subscriber(sub, store, FakeSecrets())
+    assert world["llm_batches"] == [[A["title"], B["title"], C["title"]]]
+    assert store.saved[0]["posted"] == expected
+
+
+def test_author_boost_recognizes_co_first_and_confirmed_corresponding_roles(monkeypatch):
+    co_first = paper.new("PubMed", "Co-first", authors=["Another A", "Preferred P"], co_first=[(1, "Preferred")])
+    corresponding = paper.new("PubMed", "Corresponding", authors=["Another A", "Preferred P"])
+    last = paper.new("PubMed", "Last", authors=["Another A", "Preferred P"])
+    preferred = {"author": {"id": "https://openalex.org/A123", "display_name": "Pat Preferred"},
+                 "author_position": "last"}
+    works = {paper.key(corresponding): {"authorships": [{**preferred, "is_corresponding": True}]},
+             paper.key(last): {"authorships": [preferred]}}
+    monkeypatch.setattr(openalex, "_lookup_works", lambda candidates: works)
+    monkeypatch.setattr(openalex, "prefetch_authors", lambda ids: None)
+    monkeypatch.setattr(openalex, "author_info", lambda aid: {"id": aid, "name": "Pat Preferred", "h": 0})
+
+    papers = [co_first, corresponding, last]
+    openalex.enrich(papers)
+    rank = {"preferred_authors": ["Preferred P", "A123"], "preferred_author_roles_only": True, "author_weight": 1,
+            "journal_weight": 0}
+    ranking.rank_papers(papers, rank)
+    assert [p["score"] for p in papers] == [1, 1, 0]
 
 
 def test_nothing_new_means_no_llm_calls_and_no_post(world):

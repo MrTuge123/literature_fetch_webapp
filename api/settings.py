@@ -38,6 +38,7 @@ class SourceChoice(_Strict):
 
 class RankingChoice(_Strict):
     preferred_authors: Words = []
+    preferred_author_roles_only: bool = False
     preferred_journals: Words = []
     key_words: Words = []
     min_relevance: int = Field(0, ge=0, le=10)

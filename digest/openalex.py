@@ -194,11 +194,18 @@ def enrich(papers):
         auths = [a for a in w.get("authorships", []) if _author_id(a)]
         p["author_ids"] = [_author_id(a) for a in auths]
         p["author_names"] = [a["author"].get("display_name", "") for a in auths]
+        author_roles = _key_author_roles(p, w)
+        roles[_paper.key(p)] = author_roles
+        verified_roles = {"first", "co-first", "corresponding"}
+        key_authorships = [a for a in auths if verified_roles.intersection(author_roles.get(_author_id(a), ()))]
+        p["first_or_corresponding_authors"] = [
+            alias for a in key_authorships
+            for alias in (_author_id(a), a["author"].get("display_name"), a.get("raw_author_name")) if alias
+        ]
         if w.get("type") == "preprint":
             p["preprint"] = True
         if not p["keywords"]:
             p["keywords"] = [k.get("display_name") for k in w.get("keywords") or [] if k.get("display_name")]
-        roles[_paper.key(p)] = _key_author_roles(p, w)
 
     prefetch_authors([aid for r in roles.values() for aid in r])
     for p in papers:

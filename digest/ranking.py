@@ -19,8 +19,13 @@ def keyword_hits(p, rank):
     return [t for t in rank.get("key_words") or [] if any(_words(t) in x for x in texts)]
 
 
-def is_preferred_author(p, rank):
+def is_preferred_author(p, rank, *, key_roles_only=False):
     prefs = {_norm(a) for a in rank.get("preferred_authors") or []}
+    if key_roles_only:
+        authors = p["authors"]
+        co_first = [authors[pos] for pos, _ in p.get("co_first", []) if 0 <= pos < len(authors)]
+        aliases = authors[:1] + co_first + p.get("first_or_corresponding_authors", [])
+        return bool(prefs & {_norm(n) for n in aliases})
     ids = {_norm(i) for i in p.get("author_ids", [])}
     names = {_norm(n) for n in p.get("author_names", []) + p["authors"]}
     return bool(prefs & (ids | names))
@@ -58,7 +63,7 @@ def score(p, rank):
         a = j = rank.get("unmatched_score", 0.3)
     if p.get("preprint"):                      # no journal yet: neutral journal score
         j = rank.get("preprint_journal_score", rank.get("unmatched_score", 0.3))
-    if is_preferred_author(p, rank):
+    if is_preferred_author(p, rank, key_roles_only=rank.get("preferred_author_roles_only", False)):
         a = 1.0
     if is_preferred_journal(p, rank):
         j = 1.0

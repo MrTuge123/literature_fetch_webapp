@@ -24,6 +24,7 @@ export type ApiSettings = {
   max_papers: number;
   ranking: {
     preferred_authors: string[];
+    preferred_author_roles_only?: boolean;
     preferred_journals: string[];
     key_words: string[];
     min_relevance: number;
@@ -61,6 +62,7 @@ export const formSchema = z
     max_papers: int(1, 10),
     ranking: z.object({
       preferred_authors: words(30),
+      preferred_author_roles_only: z.boolean(),
       preferred_journals: words(30),
       key_words: words(30),
       min_relevance: int(0, 10),
@@ -95,6 +97,7 @@ export function defaultForm(name = ""): FormValues {
     max_papers: 5,
     ranking: {
       preferred_authors: [],
+      preferred_author_roles_only: false,
       preferred_journals: [],
       key_words: [],
       min_relevance: 0,
@@ -124,7 +127,7 @@ export function fromApi(s: ApiSettings | null, fallbackName = ""): FormValues {
     journals: s.journals,
     days_back: s.days_back,
     max_papers: s.max_papers,
-    ranking: { ...s.ranking },
+    ranking: { ...f.ranking, ...s.ranking },
     delivery: { ...s.delivery },
     paused: s.paused,
   };
@@ -134,6 +137,7 @@ const orNull = (s: string) => (s.trim() ? s.trim() : null);
 
 export function toApi(f: FormValues): ApiSettings {
   const sources: ApiSettings["sources"] = {};
+  const { preferred_author_roles_only, ...ranking } = f.ranking;
   for (const { key } of SOURCES) {
     sources[key] = { enabled: f.sources[key].enabled, query: orNull(f.sources[key].query) };
   }
@@ -146,7 +150,7 @@ export function toApi(f: FormValues): ApiSettings {
     journals: f.journals,
     days_back: f.days_back,
     max_papers: f.max_papers,
-    ranking: { ...f.ranking },
+    ranking: preferred_author_roles_only ? { ...ranking, preferred_author_roles_only } : ranking,
     delivery: { ...f.delivery },
     paused: f.paused,
   };

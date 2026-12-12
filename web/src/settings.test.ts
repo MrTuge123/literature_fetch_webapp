@@ -35,6 +35,12 @@ describe("settings form", () => {
     expect(back.ranking).toEqual(saved.ranking);
   });
 
+  it("defaults the role restriction on the author boost to off and round-trips when enabled", () => {
+    expect(fromApi(saved).ranking.preferred_author_roles_only).toBe(false);
+    const ranking = { ...saved.ranking, preferred_author_roles_only: true };
+    expect(toApi(fromApi({ ...saved, ranking })).ranking).toEqual(ranking);
+  });
+
   it("sends only the chosen one of topic and query", () => {
     const form = { ...fromApi(saved), mode: "query" as const, query: "  cancer AND immunotherapy " };
     const out = toApi(form);

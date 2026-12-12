@@ -118,6 +118,22 @@ def test_preview_searches_without_saving(monkeypatch):
     assert call("POST", "/me/preview")[0] == 404                            # no body, nothing saved
 
 
+def test_preview_includes_all_search_results_with_role_restricted_author_boost(monkeypatch):
+    from digest import sources
+
+    papers = [paper.new("PubMed", "Preferred author", authors=["Preferred P"]),
+              paper.new("PubMed", "Other author", authors=["Another A"])]
+    monkeypatch.setattr(sources, "search_all", lambda sub: (papers, {"PubMed": 2}))
+
+    settings = {**SETTINGS, "ranking": {"preferred_authors": ["Preferred P", "A123"],
+                                       "preferred_author_roles_only": True}}
+    assert call("PUT", "/me/preferences", settings)[0] == 200
+    assert call("GET", "/me")[1]["settings"]["ranking"]["preferred_author_roles_only"] is True
+    status, result = call("POST", "/me/preview")
+    assert status == 200 and result["count"] == 2
+    assert [p["title"] for p in result["examples"]] == ["Preferred author", "Other author"]
+
+
 def test_test_delivery_sends_to_their_chats_three_times_a_day(monkeypatch):
     from digest.notify import mail, slack
     sent = []

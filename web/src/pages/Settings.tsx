@@ -275,6 +275,12 @@ function SettingsForm({ me }: { me: Me }) {
             <Controller control={control} name={`ranking.${name}`}
               render={({ field }) => <TagInput value={field.value} onChange={field.onChange} placeholder={placeholder} />} />
             {err(errors.ranking?.[name]?.message)}
+            {name === "preferred_authors" && (
+              <label className="mt-2 flex items-center gap-2 text-sm text-slate-600">
+                <input type="checkbox" {...register("ranking.preferred_author_roles_only")} />
+                preferred-author only as first or corresponding authors
+              </label>
+            )}
           </div>
         ))}
         <div>

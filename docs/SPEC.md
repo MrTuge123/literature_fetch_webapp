@@ -101,7 +101,7 @@ A React + Vite single-page app, built to static files in S3 and served through C
 1. **Topic:** a choice between a plain-English topic or an advanced boolean query, plus an optional interest sentence
 2. **Sources:** checkboxes for PubMed (always on), Europe PMC, OpenAlex, Semantic Scholar, arXiv
 3. **Filters:** journals (tag input), days back (1–30), max papers (1–10)
-4. **Ranking:** preferred authors, preferred journals, key words (tag inputs), minimum relevance (0–10 slider), minimum author h-index
+4. **Ranking:** preferred authors, preferred journals, key words (tag inputs), minimum relevance (0–10 slider), minimum author h-index. An optional checkbox limits the preferred-author score boost to first, co-first, or confirmed corresponding authors.
 5. **Delivery:** Slack (webhook URL, write-only) and / or email; Chinese summary toggle per channel
 
 Built with React Hook Form + Zod for client-side checks; the server re-checks with Pydantic.

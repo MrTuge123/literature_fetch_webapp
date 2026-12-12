@@ -43,6 +43,7 @@ class Ranking(_Strict):
     keep_preprints: bool = True
     keyword_credit: Number = Field(0.1, ge=0)
     preferred_authors: list[str] = []
+    preferred_author_roles_only: bool = False
     preferred_journals: list[str] = []
     key_words: list[str] = []
 
