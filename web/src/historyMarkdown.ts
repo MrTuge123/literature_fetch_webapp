@@ -1,7 +1,5 @@
 import type { SelectedHistory } from "./historyContent";
-import { SOURCES } from "./settings";
-
-const missing = "Unavailable";
+import { doiUrl, paperNumbers, profileFields, safeUrl } from "./historyReport";
 
 // Stored summaries, publication titles and queries are plain text. Keep them
 // from introducing markup, embedded images, table columns or HTML in a reader.
@@ -16,82 +14,49 @@ function summaryText(value: string) {
 }
 
 function link(label: string, href: string) {
-  try {
-    const url = new URL(href);
-    if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password) {
-      return `[${inline(label)}](<${url.href.replace(/\|/g, "%7C")}>)`;
-    }
-  } catch {
-    // Older records may have incomplete URLs.
-  }
-  return "";
-}
-
-function profileLines(profile: SelectedHistory["data"]["profile"]) {
-  const lines = ["## Research profile", ""];
-  if (!profile) return [...lines, "No saved research profile.", ""];
-  const ranking = profile.ranking;
-  function item(label: string, value: string | null) {
-    if (value) lines.push(`- **${label}** — ${inline(value)}`);
-  }
-  item("Name", profile.name);
-  item("Topic", profile.topic);
-  item("Query", profile.query);
-  item("Interests", profile.interest);
-  item("Journals", profile.journals.join(", "));
-  for (const { key, label } of SOURCES) {
-    const source = profile.sources[key];
-    if (source?.enabled) item(label, source.query || "Enabled");
-  }
-  item("Search window", `${profile.days_back} days, up to ${profile.max_papers} papers per digest`);
-  item("Preferred authors", ranking.preferred_authors.join(", "));
-  if (ranking.preferred_author_roles_only) item("Author preference", "First, co-first or corresponding authors only");
-  item("Preferred journals", ranking.preferred_journals.join(", "));
-  item("Keywords", ranking.key_words.join(", "));
-  item("Minimum scores", `Relevance ${ranking.min_relevance}/10, author h-index ${ranking.min_author_h_index}, journal citedness ${ranking.min_journal_citedness}`);
-  return [...lines, ""];
+  const url = safeUrl(href);
+  return url ? `[${inline(label)}](<${url}>)` : "";
 }
 
 export function historyMarkdown({ data, include }: SelectedHistory): string {
   const { range, publications, digests, graph } = data;
   const period = range.start ? `${range.start} through ${range.end}` : `All history through ${range.end}`;
-  const lines = ["# LitFetch research history", "", `Exported ${data.export_date} UTC  `,
-    `Delivery dates — ${period}`, ""];
-  if (include.profile) lines.push(...profileLines(data.profile));
-
-  // Short labels make it possible to follow relationship tables back to the digests.
-  const papers = new Map(publications.map((p, i) => [p.id, { ...p, tag: `P${i + 1}` }]));
+  const lines = ["# Research history", "", period, "", `Exported ${data.export_date} UTC by LitFetch`, ""];
+  const numbers = paperNumbers(digests);
+  const papers = new Map(publications.map((p) => [p.id, { ...p, tag: `P${numbers.get(p.id)}` }]));
   const paperLabel = (id: string) => {
     const paper = papers.get(id)!;
     return `${paper.tag} · ${inline(paper.title || "Untitled paper")}`;
   };
-  lines.push("## Digests", "");
   if (!digests.length) lines.push("No digests were delivered during this period.", "");
   for (const digest of digests) {
-    lines.push(`### ${digest.date}`, "");
+    lines.push(`## ${digest.date}`, "");
     for (const entry of digest.papers) {
       const p = papers.get(entry.publication_id)!;
-      lines.push(`#### ${paperLabel(p.id)}`, "");
+      lines.push(`### ${paperLabel(p.id)}`, "");
       if (include.metadata) {
-        const label = p.author_coverage === "key" ? "Key authors only" : "Authors";
-        lines.push(`- **${label}** — ${inline(p.authors?.join(", ") || missing)}`,
-          `- **Journal** — ${inline(p.journal || missing)}`,
-          `- **Publication date** — ${inline(p.publication_date || (p.year ? p.year + " (year only)" : missing))}`);
+        const prefix = p.author_coverage === "key" ? "Key authors only: " : "";
+        const byline = inline(p.authors?.join(", ") || "Authors unavailable");
+        const date = p.publication_date || (p.year ? p.year + " (year only)" : "date unavailable");
+        lines.push(`${prefix}${byline}. *${inline(p.journal || "Journal unavailable")}*, ${inline(date)}.`, "");
       }
+      if (include.summaries) lines.push(summaryText(entry.summary || "Summary unavailable."), "");
+      const notes: string[] = [];
       if (include.links) {
         const original = p.link && link("Original publication", p.link);
-        const doi = p.doi && link(p.doi, "https://doi.org/" + p.doi.replace(/#/g, "%23").replace(/\?/g, "%3F"));
-        lines.push(`- **Publication** — ${original || missing}`, `- **DOI** — ${doi || missing}`,
-          `- **Sources** — ${inline(p.sources?.join(", ") || missing)}`);
+        const doi = p.doi && link(p.doi, doiUrl(p.doi));
+        if (original) notes.push(original);
+        if (doi) notes.push(doi);
+        if (!original && !doi) notes.push("Publication link unavailable");
+        notes.push(inline(p.sources?.join(", ") || "Source unavailable"));
       }
-      if (include.relevance) lines.push(`- **Relevance** — ${entry.relevance == null ? missing : entry.relevance + "/10"}`);
-      if (include.metadata || include.links || include.relevance) lines.push("");
-      if (include.summaries) lines.push("**Summary**", "", summaryText(entry.summary || missing), "");
+      if (include.relevance) notes.push(entry.relevance == null ? "Unscored" : `Relevance ${entry.relevance}/10`);
+      if (notes.length) lines.push(notes.join(" · "), "");
     }
   }
 
   if (graph && include.citations) {
-    lines.push("## Citations", "", "Each row follows an OpenAlex reference from the citing paper to the cited paper within this export.", "");
+    lines.push("## Citations", "", "Source: OpenAlex.", "");
     const unknown = graph.nodes.filter((n) => n.type === "paper" && n.reference_coverage === "unknown");
     if (unknown.length) lines.push(`Reference data unavailable for ${unknown.map((n) => papers.get(n.id)!.tag).join(", ")}.`, "");
     const citations = graph.edges.filter((e) => e.type === "citation");
@@ -104,7 +69,7 @@ export function historyMarkdown({ data, include }: SelectedHistory): string {
   }
   if (graph && include.collaborations) {
     lines.push("## Author collaborations", "",
-      "Pairs come from OpenAlex author IDs recorded together on a paper. Older records may list only key authors.", "");
+      "OpenAlex may list only key authors for older records.", "");
     const people = new Map(graph.nodes.filter((n) => n.type === "researcher").map((n) => [
       n.id, n.label === n.id ? n.id : `${inline(n.label)} (${n.id})`,
     ]));
@@ -117,6 +82,11 @@ export function historyMarkdown({ data, include }: SelectedHistory): string {
         lines.push(`| ${people.get(e.source)} | ${people.get(e.target)} | ${tags.join(", ")} |`);
       }
     }
+  }
+  if (include.profile) {
+    lines.push("", "## Research profile", "");
+    if (!data.profile) lines.push("No saved research profile.");
+    for (const [label, value] of profileFields(data.profile)) lines.push(`- ${label}: ${inline(value)}`);
   }
   return lines.join("\n").trimEnd() + "\n";
 }

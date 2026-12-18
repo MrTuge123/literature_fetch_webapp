@@ -142,14 +142,14 @@ graph's link limits or add candidates from outside the export.
 #### History files
 
 Use `downloadHistory(range, format, content)` from `web/src/historyDownload.ts` to
-retrieve all pages and start a browser download. Formats are `markdown` and `json`.
+retrieve all pages and start a browser download. Formats are `markdown`, `json` and `pdf`.
 To generate several files from the same data, use `historyFile(history, format, content)`
-and pass the resulting UTF-8 File to `saveHistoryFile`. The browser releases the
+and pass the resulting File to `saveHistoryFile`. The browser releases the
 temporary object URL after download initiation. Retrieval and generation errors
 propagate to the caller before any file is offered.
 
 All seven content options default to true. `selectHistory` applies the selection once
-for both renderers. A full JSON file matches the v1 model. In a filtered file,
+for all three renderers. A full JSON file matches the v1 model. In a filtered file,
 omission means excluded and null means unavailable. Delivery dates, titles, ranks
 and internal publication IDs remain so entries can be identified.
 
@@ -166,7 +166,16 @@ and internal publication IDs remain so entries can be identified.
 With links off, stable SHA-256 identifiers replace publication IDs throughout
 the file. The selection filters fields, not mentions inside retained text.
 For example, an original summary may still mention an author or a URL.
-Markdown uses paper labels to connect the relationship tables to digest entries.
+Markdown and PDF number papers in reading order. The reports place the research
+profile after the digests and relationships. The PDF shows directed citations
+and undirected coauthorships in separate vector diagrams with numbered keys.
+Each panel fits up to eight nodes and nine edges. A node can repeat across
+panels so no verified relationships are dropped.
+
+PDF generation runs in the browser. The app loads pdfmake and its embedded
+fonts only for PDF downloads, with additional local Noto font subsets for
+East Asian text when present. It does not send report content to a PDF service.
+Publication and DOI links are clickable. Rendering never fetches their targets.
 
 ## Frontend
 

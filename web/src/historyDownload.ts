@@ -2,13 +2,17 @@ import { selectHistory, type HistoryContent } from "./historyContent";
 import { loadResearchHistory, type HistoryRange, type ResearchHistory } from "./historyExport";
 import { historyMarkdown } from "./historyMarkdown";
 
-export type HistoryFormat = "markdown" | "json";
+export type HistoryFormat = "markdown" | "json" | "pdf";
 
 // Separate generation from the browser action so a caller can reuse a loaded
 // history for more than one format without repeating API requests.
 export async function historyFile(history: ResearchHistory, format: HistoryFormat, content?: Partial<HistoryContent>) {
   const selected = await selectHistory(history, content);
   const base = `litfetch-history-${history.range.preset}-${history.export_date}`;
+  if (format === "pdf") {
+    const { historyPdf } = await import("./historyPdf");
+    return new File([await historyPdf(selected)], base + ".pdf", { type: "application/pdf" });
+  }
   if (format === "json") {
     return new File([JSON.stringify(selected.data, null, 2), "\n"], base + ".json", { type: "application/json;charset=utf-8" });
   }

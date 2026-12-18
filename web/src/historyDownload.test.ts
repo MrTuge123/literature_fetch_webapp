@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "./api";
-import { allContent, type HistoryContent } from "./historyContent";
+import { pdfDefinition } from "./historyPdf";
+import { networkPanels, networkSvg } from "./historyPdfGraph";
+import { allContent, selectHistory, type HistoryContent } from "./historyContent";
 import { downloadHistory, historyFile, saveHistoryFile } from "./historyDownload";
 import { loadResearchHistory, type Publication, type ResearchHistory } from "./historyExport";
 
@@ -55,9 +57,9 @@ it("downloads the complete v1 model by default and renders the same history chro
   const { data, markdown } = await files(h);
   expect(data).toEqual(h);
   expect(vi.mocked(api)).toHaveBeenCalledTimes(1);
-  expect(markdown.indexOf("### 2026-10-10")).toBeLessThan(markdown.indexOf("### 2026-10-17"));
+  expect(markdown.indexOf("## 2026-10-10")).toBeLessThan(markdown.indexOf("## 2026-10-17"));
   for (const text of ["2026-10-02 through 2026-10-31", "Exported 2026-10-31 UTC", "brain AND cells",
-    "Original α  \nSecond line", "0/10", "Key authors only", "2024 (year only)", "Unavailable",
+    "Original α  \nSecond line", "0/10", "Key authors only", "2024 (year only)", "Summary unavailable.",
     "[Original publication](<https://example.org/article_(v1)>)", "[10.1/2](<https://doi.org/10.1/2>)",
     "Reference data unavailable for P1.", "| P2 · β \\| Cells | P1 · Early \\*result\\* |",
     "| Lee (openalex:A1) | Lee (openalex:A2) | P2 |"]) expect(markdown).toContain(text);
@@ -153,13 +155,16 @@ it("keeps format selections and graph references consistent across all 128 combi
   const h = await history();
   const keys = Object.keys(allContent) as (keyof HistoryContent)[];
   const markers: Record<keyof HistoryContent, string> = {
-    summaries: "Original α", metadata: "Journal Y", links: "Source X", relevance: "**Relevance**",
+    summaries: "Original α", metadata: "Journal Y", links: "Source X", relevance: "Relevance 0/10",
     profile: "Private profile", citations: "## Citations", collaborations: "## Author collaborations",
   };
   for (let mask = 0; mask < 2 ** keys.length; mask++) {
     const include = { ...allContent };
     keys.forEach((key, i) => include[key] = Boolean(mask & (1 << i)));
     const { data, markdown } = await files(h, include);
+    const pdf = JSON.stringify(pdfDefinition(await selectHistory(h, include)).content);
+    const pdfMarkers = { ...markers, summaries: "Second line", citations: "Citations", collaborations: "Coauthorship" };
+    for (const key of keys) expect(pdf.includes(pdfMarkers[key]), key).toBe(include[key]);
     for (const key of keys) expect(markdown.includes(markers[key])).toBe(include[key]);
     const [paper] = data.publications;
     const [entry] = data.digests[0].papers;
@@ -179,4 +184,56 @@ it("keeps format selections and graph references consistent across all 128 combi
       for (const id of e.provenance.publication_ids ?? []) expect(ids.has(id)).toBe(true);
     }
   }
+});
+
+it("generates a real multilingual PDF with safe publication and DOI links", async () => {
+  const h = await history();
+  h.publications[0].authors = ["张伟", "김민수", "山田太郎"];
+  h.publications[0].title = "Cells <script> & ΔT";
+  const file = await historyFile(h, "pdf");
+  expect(file.name).toBe("litfetch-history-month-2026-10-31.pdf");
+  expect(file.type).toBe("application/pdf");
+  const pdf = await file.text();
+  expect(pdf.startsWith("%PDF-")).toBe(true);
+  expect(pdf.trimEnd().endsWith("%%EOF")).toBe(true);
+  expect(pdf).toContain("https://doi.org/10.1/1");
+  expect(pdf).toContain("https://example.org/article_");
+  expect(pdf).not.toContain("javascript:");
+  expect(await (await historyFile(h, "pdf", { links: false })).text()).not.toContain("/URI");
+});
+
+it("draws only direct citations with arrows and keeps labels out of SVG markup", async () => {
+  const h = await history();
+  h.graph.nodes[0].label = "Danger <image href='external'/>";
+  const def = pdfDefinition(await selectHistory(h));
+  const svg = JSON.stringify(def.content).match(/<svg.*?<\/svg>/g)!;
+  expect(svg).toHaveLength(2);
+  expect(svg[0]).toContain("<path");
+  expect(svg[1]).not.toContain("<path");
+  expect(svg.join("")).not.toContain("<image");
+  expect(JSON.stringify(def.content)).toContain("Reference list unavailable for paper 1");
+});
+
+it("retains every edge across bounded panels and separates reciprocal arrows", async () => {
+  const { graph } = await history();
+  const edge = graph.edges[0];
+  const edges = Array.from({ length: 40 }, (_, i) => ({ ...edge, target: "paper" + i }));
+  const panels = networkPanels(edges);
+  expect(panels.flatMap((p) => p.edges)).toEqual(edges);
+  expect(panels.every((p) => p.ids.length <= 8 && p.edges.length <= 9)).toBe(true);
+  const pair = networkPanels([edge, { ...edge, source: edge.target, target: edge.source }])[0];
+  const svg = networkSvg(pair, new Map([[edge.source, "1"], [edge.target, "2"]]));
+  expect(svg.match(/translate\(0 5\)/g)).toHaveLength(2);
+  expect(svg.match(/<path/g)).toHaveLength(2);
+});
+
+it("supports empty reports, absent references and summaries longer than one page", async () => {
+  const h = await history();
+  const empty = { ...h, profile: null, publications: [], digests: [], graph: { nodes: [], edges: [] } };
+  const def = pdfDefinition(await selectHistory(empty));
+  expect(JSON.stringify(def.content)).toContain("No digests");
+  expect(JSON.stringify(def.content)).not.toContain("<svg");
+  h.digests[0].papers[0].summary = "Long summary sentence. ".repeat(600);
+  const pdf = await (await historyFile(h, "pdf", { citations: false, collaborations: false })).text();
+  expect(pdf.match(/\/Type \/Page\b/g)!.length).toBeGreaterThan(2);
 });
