@@ -354,3 +354,18 @@ def test_export_empty_page_continues_beyond_twenty_dates(dynamo_table):
                                   {"range": "week", "cursor": "bad"}])
 def test_export_rejects_invalid_requests(body):
     assert call("POST", EXPORT, body)[0] == 400
+
+
+def test_export_keeps_author_ids_without_matching_display_names(dynamo_table):
+    record = {"posted_at": "2025-06-01", "title": "A study", "authors": ["Lee", "Park"],
+              "author_ids": ["A1", "A2", "A3"], "author_names": ["Park"],
+              "key_authors": [{"id": "A3", "name": "Chen"}],
+              "openalex_id": "https://openalex.org/w41/"}
+    dynamo_table.put_item(Item={"PK": "USER#" + ALICE["sub"], "SK": "HIST#1", "record": record})
+    status, page = call("POST", EXPORT, {"range": "all"})
+    assert status == 200
+    pub = page["records"][0]["publication"]
+    assert pub["authors"] == ["Lee", "Park"]
+    assert pub["researchers"] == [{"id": "A1", "name": "Park"}, {"id": "A2", "name": None},
+                                  {"id": "A3", "name": "Chen"}]
+    assert pub["openalex_id"] == "W41" and "openalex:W41" in pub["aliases"]

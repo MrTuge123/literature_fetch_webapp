@@ -1,6 +1,7 @@
 // Canonical history model shared by export formats. No delivery settings or auth
 // details enter this model. See api/history_export.py for the page contract.
 import { api } from "./api";
+import { buildHistoryGraph, type HistoryGraph } from "./historyGraph";
 import type { ApiSettings } from "./settings";
 
 export type HistoryRange = "week" | "month" | "three_months" | "all";
@@ -38,12 +39,13 @@ export type ResearchHistory = {
   export_date: string;
   range: { preset: HistoryRange; start: string | null; end: string };
   profile: Profile | null;
+  graph: HistoryGraph;
   publications: Publication[];
   digests: { date: string; papers: Entry[] }[];
 };
 
 type Row = Omit<Entry, "publication_id"> & { date: string; publication: Omit<Publication, "id"> };
-type Page = Omit<ResearchHistory, "publications" | "digests"> & {
+type Page = Omit<ResearchHistory, "publications" | "digests" | "graph"> & {
   records: Row[];
   next_cursor: { after: string; as_of: string; scope: string } | null;
 };
@@ -65,7 +67,7 @@ function mergePublication(a: Publication, b: Publication) {
   a.researchers = [...a.researchers, ...b.researchers.filter((r) => !r.id || !known.has(r.id))];
 }
 
-function assemble(rows: Row[]): Pick<ResearchHistory, "publications" | "digests"> {
+function assemble(rows: Row[]): Pick<ResearchHistory, "publications" | "digests" | "graph"> {
   // A later row can bridge two previously distinct groups (e.g. DOI and PMID).
   // Resolve all aliases before creating any digest references.
   const index = new Map<string, Publication>();
@@ -81,9 +83,11 @@ function assemble(rows: Row[]): Pick<ResearchHistory, "publications" | "digests"
       group.openalex_id ? "openalex:" + group.openalex_id : group.aliases[0];
     for (const alias of group.aliases) index.set(alias, group);
   }
+  const observations = [];
   const days = new Map<string, Map<string, Entry>>();
   for (const { date, publication, rank, relevance, summary } of rows) {
     const id = index.get(publication.aliases[0])!.id;
+    observations.push({ publication_id: id, publication });
     const entries = days.get(date) ?? new Map<string, Entry>();
     const prior = entries.get(id);
     entries.set(id, {
@@ -92,8 +96,9 @@ function assemble(rows: Row[]): Pick<ResearchHistory, "publications" | "digests"
     });
     days.set(date, entries);
   }
+  const publications = [...new Set(index.values())].sort((a, b) => a.id.localeCompare(b.id));
   return {
-    publications: [...new Set(index.values())].sort((a, b) => a.id.localeCompare(b.id)),
+    publications, graph: buildHistoryGraph(publications, observations),
     digests: [...days.keys()].sort().map((date) => ({
       date,
       papers: [...days.get(date)!.values()].sort((a, b) =>

@@ -117,6 +117,28 @@ sorts by paper ID, so even a short range reads the user's history partition unde
 `HIST#`. Extra bylines and dates enlarge delivered records. Export makes no external
 academic or LLM requests and creates no server-side files.
 
+#### Research relationships
+
+The browser builds `graph.nodes` and `graph.edges` after resolving publication aliases
+across all pages. It uses cached OpenAlex data from the selected deliveries only.
+The graph includes isolated papers and researchers. It does not use the display
+graph's link limits or add candidates from outside the export.
+
+- A `paper` node uses the canonical publication ID. Its `reference_coverage` is
+  `available` when at least one usable reference is cached, even if every target
+  falls outside the selected history. Otherwise coverage is `unknown`. A missing
+  edge does not establish that a paper has no citations.
+- A `citation` edge points from the citing paper to the cited paper. Its provenance
+  records OpenAlex `referenced_works` and the matched work IDs. Delivery order and
+  shared references do not establish a citation. Self-links after merging are omitted.
+- A `researcher` node uses an ID such as `openalex:A123` and lists the canonical
+  IDs of that author's papers. Names without IDs stay in the metadata. Older
+  records may identify only key authors, so collaboration coverage can be partial.
+- A `coauthorship` edge is undirected. Its provenance records OpenAlex
+  `authorships` and every supporting publication ID. Each pair appears once.
+  Authors must occur together in a single record, even when multiple versions
+  of a paper merge. The graph contains no AI-inferred relationships.
+
 ## Frontend
 
 A React + Vite single-page app, built to static files in S3 and served through CloudFront. Login uses the Amplify JS library's `Auth` module with your Cognito pool; Amplify Hosting itself is not used.
