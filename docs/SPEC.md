@@ -139,6 +139,35 @@ graph's link limits or add candidates from outside the export.
   Authors must occur together in a single record, even when multiple versions
   of a paper merge. The graph contains no AI-inferred relationships.
 
+#### History files
+
+Use `downloadHistory(range, format, content)` from `web/src/historyDownload.ts` to
+retrieve all pages and start a browser download. Formats are `markdown` and `json`.
+To generate several files from the same data, use `historyFile(history, format, content)`
+and pass the resulting UTF-8 File to `saveHistoryFile`. The browser releases the
+temporary object URL after download initiation. Retrieval and generation errors
+propagate to the caller before any file is offered.
+
+All seven content options default to true. `selectHistory` applies the selection once
+for both renderers. A full JSON file matches the v1 model. In a filtered file,
+omission means excluded and null means unavailable. Delivery dates, titles, ranks
+and internal publication IDs remain so entries can be identified.
+
+| Option | Included fields |
+| --- | --- |
+| `summaries` | Original per-paper summaries |
+| `metadata` | Byline, author coverage, journal and publication date or year |
+| `links` | Publication URLs, sources, DOI, other publication IDs and aliases |
+| `relevance` | Each recorded relevance score, including zero |
+| `profile` | Current research interests, queries and preferences |
+| `citations` | Directed edges and reference coverage. Raw work IDs also require links. |
+| `collaborations` | Researcher identities, coauthorship edges and supporting papers |
+
+With links off, stable SHA-256 identifiers replace publication IDs throughout
+the file. The selection filters fields, not mentions inside retained text.
+For example, an original summary may still mention an author or a URL.
+Markdown uses paper labels to connect the relationship tables to digest entries.
+
 ## Frontend
 
 A React + Vite single-page app, built to static files in S3 and served through CloudFront. Login uses the Amplify JS library's `Auth` module with your Cognito pool; Amplify Hosting itself is not used.
