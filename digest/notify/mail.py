@@ -116,9 +116,15 @@ def _paper_html(i, p):
 
 
 def build(top, sub, context=None):
-    """One email: an HTML newsletter plus a plain-text version.
+    """One email, either a short plain-text notice or the HTML and plain-text digest.
     context (optional): {"candidates": int, "found": {source name: count or error},
     "overview": str or None, "overview_zh": str or None, "connections": see digest/connections.py}."""
+    if not top:
+        msg = EmailMessage()
+        msg["Subject"] = "LitFetch · No new papers this week"
+        msg.set_content("No new papers matched your preferences this week. We'll check again next week.")
+        return [msg]
+
     context = context or {}
     today = dt.date.today()
     n = len(top)

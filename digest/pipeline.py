@@ -10,6 +10,18 @@ from digest import connections, env, llm, notify, openalex, paper, ranking, rele
 from digest.prefs import Preferences
 
 
+def _notify_no_papers(sub, report, dry_run):
+    email = (sub.get("outputs") or {}).get("email") or {}
+    if not email.get("enabled"):
+        return []
+    # A failed source may have had matches. Don't report an incomplete search as empty.
+    if any(isinstance(result, Exception) for result in report.values()):
+        print("Skipping the no-papers email because a search source failed.")
+        return []
+    _, failed = notify.post([], {**sub, "outputs": {"email": email}}, dry_run)
+    return failed
+
+
 def run_subscriber(prefs, store, secrets=None, dry_run=False):
     """The whole digest for one subscriber. Returns the chats that failed (empty if none).
     prefs: a Preferences (or the plain settings dict). secrets: where API keys and webhook URLs
@@ -26,7 +38,7 @@ def run_subscriber(prefs, store, secrets=None, dry_run=False):
     papers = [p for p in papers if not paper.ids(p) & seen]      # any shared ID = already sent
     if not papers:
         print("No new papers found.")
-        return []
+        return _notify_no_papers(sub, report, dry_run)
     print(f"{len(papers)} new candidates. Looking up authors/journals in OpenAlex...")
     try:
         openalex.enrich(papers)
@@ -43,7 +55,7 @@ def run_subscriber(prefs, store, secrets=None, dry_run=False):
         print("No papers passed the filters.")
         if not dry_run:
             store.save_history(sid, papers, posted=[])
-        return []
+        return _notify_no_papers(sub, report, dry_run)
 
     print(f"Summarizing {len(top)} papers and writing the overview...")       # once, shared by every chat
     overview = summarizer.summarize_all(top, sub["model"], sub, pool=papers)   # None for one paper, or if Kimi fails

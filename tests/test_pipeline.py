@@ -42,7 +42,8 @@ class FakeStore:
 
 class FakeSecrets:
     def get(self, name):
-        return {"SLACK_WEBHOOK_URL": WEBHOOK, "GROQ_API_KEY": "test"}.get(name)
+        return {"SLACK_WEBHOOK_URL": WEBHOOK, "GROQ_API_KEY": "test",
+                "SMTP_HOST": "smtp.example.org", "SMTP_USER": "sender@example.org", "SMTP_PASSWORD": "test"}.get(name)
 
 
 def prefs():
@@ -146,6 +147,71 @@ def test_nothing_new_means_no_llm_calls_and_no_post(world):
     store = FakeStore(seen={"10.1/a", "10.1/b", "10.1/c"})
     assert run_subscriber(prefs(), store, FakeSecrets()) == []
     assert world["llm_batches"] == [] and world["slack"] == [] and store.saved == []
+
+
+@pytest.fixture
+def email_sub(world, monkeypatch):
+    sub = prefs().to_sub()
+    sub["outputs"]["email"] = {"enabled": True, "to": ["reader@example.org"]}
+    world["email"] = []
+    monkeypatch.setenv("LITFETCH_EMAIL_VIA", "smtp")
+    monkeypatch.setattr(notify.mail, "send", lambda to, msg: world["email"].append((to, msg)))
+    return sub
+
+
+@pytest.mark.parametrize("reason", ["empty", "already_sent", "filtered"])
+def test_no_new_papers_sends_one_email_only(reason, email_sub, world, monkeypatch):
+    seen = {"10.1/a", "10.1/b", "10.1/c"} if reason == "already_sent" else set()
+    store = FakeStore(seen=seen)
+    if reason == "empty":
+        monkeypatch.setattr(sources, "search_all", lambda sub: ([], {"PubMed": 0}))
+    if reason == "filtered":
+        email_sub["ranking"]["min_relevance"] = 10
+    monkeypatch.setattr(summarizer, "summarize_all", lambda *a, **kw: pytest.fail("unexpected summary"))
+    assert run_subscriber(email_sub, store, FakeSecrets()) == []
+    (recipients, msg), = world["email"]
+    assert recipients == ["reader@example.org"]
+    assert msg["Subject"] == "LitFetch · No new papers this week"
+    assert msg.get_content().strip() == "No new papers matched your preferences this week. We'll check again next week."
+    assert world["slack"] == [] and store.seen == seen
+    if reason == "filtered":
+        assert store.saved == [{"ranked": ["10.1/a", "10.1/b", "10.1/c"], "posted": []}]
+    else:
+        assert store.saved == [] and world["llm_batches"] == []
+
+
+def test_no_papers_notice_respects_dry_run_and_reports_delivery_failure(email_sub, world, monkeypatch, capsys):
+    monkeypatch.setattr(sources, "search_all", lambda sub: ([], {"PubMed": 0}))
+    store = FakeStore()
+    assert run_subscriber(email_sub, store, FakeSecrets(), dry_run=True) == []
+    assert "LitFetch · No new papers this week" in capsys.readouterr().out
+    assert world["email"] == [] and world["slack"] == [] and store.saved == []
+
+    def down(to, msg):
+        raise OSError("SMTP unavailable")
+
+    monkeypatch.setattr(notify.mail, "send", down)
+    assert run_subscriber(email_sub, store, FakeSecrets()) == ["Email"]
+
+
+def test_incomplete_search_never_sends_no_papers_notice(email_sub, world, monkeypatch):
+    monkeypatch.setattr(sources, "search_all", lambda sub: ([], {"PubMed": 0, "arXiv": requests.Timeout()}))
+    assert run_subscriber(email_sub, FakeStore(), FakeSecrets()) == []
+
+    def unavailable(sub):
+        raise RuntimeError("every source failed")
+
+    monkeypatch.setattr(sources, "search_all", unavailable)
+    with pytest.raises(RuntimeError, match="every source failed"):
+        run_subscriber(email_sub, FakeStore(), FakeSecrets())
+    assert world["email"] == [] and world["slack"] == []
+
+
+def test_matching_papers_still_send_one_regular_digest_per_channel(email_sub, world):
+    assert run_subscriber(email_sub, FakeStore(), FakeSecrets()) == []
+    (_, msg), = world["email"]
+    assert A["title"] in msg.get_body(("plain",)).get_content()
+    assert len(world["slack"]) == 1
 
 
 def test_dry_run_posts_and_saves_nothing(world, capsys):

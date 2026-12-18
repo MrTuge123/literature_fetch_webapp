@@ -11,6 +11,9 @@ Turn the `slack_post` digest into a website where invited users sign in, set the
 - Invite-only sign-up with email verification
 - One preferences form per user, the same fields as `subscribers/_template.yaml`
 - Delivery to Slack (the user's own webhook) or email
+- Email subscribers get a short notice when a weekly search completes with no
+  new papers after deduplication and filtering. If any search source fails,
+  skip the empty notice. Other channels only receive digests with papers.
 - The weekly digest run moves from GitHub Actions to AWS
 - A "preview my query" button and a page of past digests
 
