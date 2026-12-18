@@ -184,6 +184,7 @@ def preview(user, event):
     """Search with the settings in the body (or the saved ones): what would be found right now.
     Search only (no relevance scoring or summaries), so it fits API Gateway's 30-second limit."""
     from digest import paper, sources
+    _deps()  # Inline settings skip _settings_of, but topic searches still need Parameter Store.
     body = _body(event)
     if body:
         settings = UserSettings.model_validate(body)

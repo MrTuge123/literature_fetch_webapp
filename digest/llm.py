@@ -59,7 +59,7 @@ def _llm():
         p = provider()
         key = env.get(p["key"])
         if not key:
-            raise RuntimeError(f"{p['key']} is not set (in .env or the GitHub secrets)")
+            raise RuntimeError(f"{p['key']} is missing from the configured secrets backend.")
         # A request hook also sees the SDK's internal retries.
         http_client = DefaultHttpxClient(event_hooks={"request": [
             lambda request: usage.record_call(p["name"].lower()),

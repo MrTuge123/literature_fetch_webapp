@@ -57,7 +57,7 @@ def test_llm_says_which_key_is_missing(monkeypatch):
     try:
         monkeypatch.setattr(llm, "_client", None)
         monkeypatch.setattr(llm, "_provider", llm.PROVIDERS["groq"])
-        with pytest.raises(RuntimeError, match="GROQ_API_KEY"):
+        with pytest.raises(RuntimeError, match="GROQ_API_KEY is missing from the configured secrets backend"):
             llm._llm()
     finally:
         env.use(previous)

@@ -104,6 +104,27 @@ def test_slack_webhook_lifecycle():
     assert call("GET", "/me")[1]["settings"]["delivery"]["slack"] is False
 
 
+def test_cold_start_topic_preview_reads_groq_key_from_parameter_store(monkeypatch):
+    from digest import llm, query, sources
+
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("GITHUB_SECRETS_JSON", raising=False)
+    monkeypatch.setattr(query, "_topic_cache", {})
+    ssm = boto3.client("ssm", region_name="us-east-2")
+    ssm.put_parameter(Name="/litfetch/GROQ_API_KEY", Type="SecureString", Value="groq-test")
+    keys = []
+
+    def ask(*args):
+        keys.append(env.get("GROQ_API_KEY"))
+        return "graph AND omics"
+
+    monkeypatch.setattr(llm, "ask", ask)
+    monkeypatch.setattr(sources.SOURCES["pubmed"], "search", lambda *args: [])
+    status, body = call("POST", "/me/preview", SETTINGS)
+    assert keys == ["groq-test"]
+    assert status == 200 and body["count"] == 0
+
+
 def test_preview_searches_without_saving(monkeypatch):
     from digest import sources
     seen = {}
