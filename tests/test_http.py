@@ -275,3 +275,82 @@ def test_approval_still_returns_the_code_if_the_email_fails(sent, monkeypatch):
     monkeypatch.setattr(http, "_send_email", lambda *a: (_ for _ in ()).throw(RuntimeError("SMTP down")))
     status, body = call("POST", "/admin/invite-requests/approve", {"email": "ann@umich.edu"}, claims=ADMIN)
     assert status == 200 and body["emailed"] is False and "SMTP down" in body["email_error"] and body["code"]
+
+
+EXPORT = "/me/history/export"
+
+
+def test_history_export_only_includes_own_deliveries_and_research_settings(monkeypatch):
+    from digest import openalex
+
+    assert call("POST", EXPORT, {"range": "all"}, claims=None)[0] == 401
+    assert call("PUT", "/me/webhook", {"url": WEBHOOK})[0] == 200
+    settings = {**SETTINGS, "delivery": {"slack": True, "email": True}}
+    assert call("PUT", "/me/preferences", settings)[0] == 200
+    sent = paper.new("PubMed", "Published work", authors=["A. Writer"], doi="https://doi.org/10.1/TEST")
+    sent.update(score=1, summary="Original.\nSecond line.", relevance=0)
+    work = {"id": "https://openalex.org/W1", "publication_date": "2025-01-02",
+            "publication_year": 2025, "referenced_works": ["https://openalex.org/W2"],
+            "authorships": [{"author": {"id": "https://openalex.org/A1", "display_name": "Ann Writer"}}]}
+    monkeypatch.setattr(openalex, "_lookup_works", lambda ps: {paper.key(sent): work})
+    openalex.enrich([sent])
+    candidate = paper.new("PubMed", "Unsent", doi="10.1/b")
+    candidate.update(score=0)
+    DynamoStore().save_history(ALICE["sub"], [sent, candidate], posted=[sent])
+    status, page = call("POST", EXPORT, {"range": "all"})
+    assert status == 200 and page["schema_version"] == 1 and page["next_cursor"] is None
+    assert page["profile"]["topic"] == SETTINGS["topic"]
+    for private in (ALICE["email"], ALICE["sub"], WEBHOOK, "webhook_env", "delivery", "Unsent", "abstract"):
+        assert private not in json.dumps(page)
+    row, = page["records"]
+    assert row["summary"] == sent["summary"] and row["relevance"] == 0
+    pub = row["publication"]
+    assert pub["doi"] == "10.1/test" and pub["publication_date"] == "2025-01-02"
+    assert pub["authors"] == ["A. Writer"] and pub["author_coverage"] == "byline"
+    assert pub["researchers"] == [{"id": "A1", "name": "Ann Writer"}]
+    assert pub["references"] == ["W2"]
+    other = call("POST", EXPORT, {"range": "all"}, claims=BOB)[1]
+    assert other["records"] == [] and other["profile"] is None
+
+
+@pytest.mark.parametrize("preset,days", [("week", 7), ("month", 30), ("three_months", 90), ("all", None)])
+def test_export_range_boundaries_and_legacy_fields(dynamo_table, preset, days):
+    from datetime import datetime, timedelta, timezone
+    today = datetime.now(timezone.utc).date()
+    for age in (-1, 0, 6, 7, 29, 30, 89, 90, 1000):
+        record = {"posted_at": (today - timedelta(days=age)).isoformat(), "title": str(age),
+                  "key_authors": [{"name": "Lee", "id": "A7"}], "references": []}
+        dynamo_table.put_item(Item={"PK": "USER#" + ALICE["sub"], "SK": f"HIST#{age}", "record": record})
+    status, page = call("POST", EXPORT, {"range": preset})
+    assert status == 200
+    start = (today - timedelta(days=days - 1)).isoformat() if days else None
+    assert page["range"] == {"preset": preset, "start": start, "end": today.isoformat()}
+    pubs = [r["publication"] for r in page["records"]]
+    assert sorted(int(p["title"]) for p in pubs) == [
+        n for n in (0, 6, 7, 29, 30, 89, 90, 1000) if days is None or n < days]
+    assert all(p["authors"] == ["Lee"] and p["author_coverage"] == "key" for p in pubs)
+    assert all(p["publication_date"] is None and p["references"] is None for p in pubs)
+
+
+def test_export_empty_page_continues_beyond_twenty_dates(dynamo_table):
+    with dynamo_table.batch_writer() as batch:
+        for n in range(125):
+            record = {"title": f"Paper {n}", "posted_at": None if n < 100 else f"2024-01-{n-99:02d}"}
+            batch.put_item(Item={"PK": "USER#" + ALICE["sub"], "SK": f"HIST#{n:03d}", "record": record})
+    first = call("POST", EXPORT, {"range": "all"})[1]
+    assert first["records"] == [] and first["next_cursor"]
+    body = {"range": "all", "cursor": first["next_cursor"]}
+    assert call("POST", EXPORT, body, claims=BOB)[0] == 400
+    assert call("POST", EXPORT, {**body, "range": "week"})[0] == 400
+    for change in ({"after": "PREFS"}, {"PK": "USER#bob"}, {"as_of": "bad date"}):
+        assert call("POST", EXPORT, {**body, "cursor": {**body["cursor"], **change}})[0] == 400
+    status, second = call("POST", EXPORT, body)
+    assert status == 200 and second["next_cursor"] is None
+    assert len({r["date"] for r in second["records"]}) == 25
+    assert second["range"] == first["range"]
+
+
+@pytest.mark.parametrize("body", [{}, {"range": "year"}, {"range": "all", "user": "bob"},
+                                  {"range": "week", "cursor": "bad"}])
+def test_export_rejects_invalid_requests(body):
+    assert call("POST", EXPORT, body)[0] == 400

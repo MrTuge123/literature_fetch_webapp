@@ -12,6 +12,7 @@ ever read or change that user's own items.
     POST   /me/preview             search with their settings now: counts + 5 titles, no LLM ranking
     POST   /me/test-delivery       a short test message to their chats (3 a day)
     GET    /me/digests             papers they were sent, newest first
+    POST   /me/history/export      one page of sent papers for a research history export
     GET    /me/graph?date=Y-M-D    how that digest's papers link to earlier ones (default: the latest)
     DELETE /me                     delete their account and everything stored for it
     GET    /admin/invites          list invite codes                       admins only
@@ -245,6 +246,17 @@ def digests(user, event):
                  "summary": r.get("summary"), "relevance": r.get("relevance"), "rank": r.get("rank")})
     return {"digests": [{"date": d, "papers": sorted(ps, key=lambda p: p["rank"] or 0)}
                         for d, ps in sorted(days.items(), reverse=True)[:20]]}
+
+
+@route("POST", "/me/history/export")
+def export_history(user, event):
+    from api.history_export import ExportRequest, InvalidCursor, read_page
+    request = ExportRequest.model_validate(_body(event))
+    store, _, _ = _deps()
+    try:
+        return read_page(store, user.id, request)
+    except InvalidCursor as e:
+        raise HttpError(400, "invalid", str(e)) from e
 
 
 @route("GET", "/me/graph")

@@ -27,7 +27,7 @@ def history_path(sid):
 
 def record(p, rank, today, posted):
     """What to keep of one ranked paper: a snapshot from this run."""
-    return {
+    snapshot = {
         "title": p["title"],
         "score": p["score"],
         "relevance": p.get("relevance"),               # Kimi's 0-10 fit to the interest; None = not scored
@@ -55,6 +55,12 @@ def record(p, rank, today, posted):
         "sources": p["sources"],
         "ids": sorted(paper.ids(p)),                    # what duplicates are matched on
     }
+    if posted:
+        # OpenAlex names and IDs align with each other, not necessarily with the source byline.
+        for field in ("authors", "author_names", "author_ids", "publication_date"):
+            if p.get(field):
+                snapshot[field] = p[field]
+    return snapshot
 
 
 def _merge(a, b):

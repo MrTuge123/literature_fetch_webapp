@@ -113,6 +113,20 @@ class DynamoStore:
         """One record per paper, oldest first (by first_seen, like the file's order)."""
         return sorted(self._history(sid).values(), key=lambda r: r.get("first_seen") or "")
 
+    def posted_page(self, sid, start, end, after=None):
+        """One bounded Query. HIST# is keyed by paper, so filtering can leave an empty
+        page with a continuation. Never accept a partition key from the caller."""
+        pk = _pk(sid)
+        options = {"ExclusiveStartKey": {"PK": pk, "SK": after}} if after else {}
+        page = self.table.query(
+            KeyConditionExpression=Key("PK").eq(pk) & Key("SK").begins_with("HIST#"),
+            FilterExpression=Attr("record.posted_at").between(start or "0001-01-01", end),
+            Limit=100,
+            **options,
+        )
+        return ([(item["SK"], from_dynamo(item["record"])) for item in page["Items"]],
+                page.get("LastEvaluatedKey", {}).get("SK"))
+
     def save_history(self, sid, ranked, posted):
         self.merge_history(sid, history.new_records(ranked, posted))
 

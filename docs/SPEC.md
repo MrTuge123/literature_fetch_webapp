@@ -52,7 +52,7 @@ One DynamoDB table, `LitFetch`, with keys `PK` and `SK`. Each user's items share
 | Profile | `USER#<sub>` | `PROFILE` | email, display\_name, status (active / paused), created\_at | — |
 | Preferences | `USER#<sub>` | `PREFS` | query or topic, interest, sources, journals, days\_back, max\_papers, ranking, outputs, chinese\_summary, updated\_at | `subscribers/<name>.yaml` |
 | Seen paper | `USER#<sub>` | `SEEN#<paper id>` | first\_sent\_at, ttl (auto-delete after 1 year) | `seen/<name>.json` |
-| Past digest | `USER#<sub>` | `DIGEST#<YYYY-MM-DD>` | papers, summaries, delivery status | `history/` |
+| Ranked paper | `USER#<sub>` | `HIST#<paper id>` | merged paper record, summary, references and earliest delivery date (`posted_at`) | `history/` |
 | Digest usage | `USER#<sub>` | `DIGEST#<UTC timestamp>#<uuid>` | provider token counts, API attempts, duration, SQS message age, outcome, 90-day TTL | CloudWatch also logs each attempt |
 | Invite | `INVITE#<code>` | `META` | created\_by, used\_by, expires\_at | — |
 
@@ -74,7 +74,8 @@ One Lambda (`api`) behind an HTTP API serves every route. It uses AWS Lambda Pow
 | DELETE | `/me/webhook` | Remove webhook |  |
 | POST | `/me/preview` | Run the query only, return match count + 5 titles | No LLM calls; 25 s limit |
 | POST | `/me/test-delivery` | Send a short test message | Rate limit: 3 a day |
-| GET | `/me/digests` | List past digests, newest first | Paginated |
+| GET | `/me/digests` | List past digests, newest first | Latest 20 delivery dates |
+| POST | `/me/history/export` | Read one page of sent papers for export | Cognito JWT required. See the history export contract below. |
 | GET | `/me/graph?date=` | How one digest's papers link to earlier ones (shared references) | Reads history only; no OpenAlex or LLM calls |
 | DELETE | `/me` | Delete account and all items |  |
 | POST | `/admin/invites` | Create invite codes | Cognito `admins` group only |
@@ -82,6 +83,39 @@ One Lambda (`api`) behind an HTTP API serves every route. It uses AWS Lambda Pow
 **Invite check:** a Cognito pre-sign-up Lambda rejects sign-ups without a valid, unused invite code and marks the code used.
 
 **Errors:** JSON `{"error": "<code>", "message": "..."}` with 400 / 401 / 403 / 404 / 429 / 500.
+
+### History export contract (v1)
+
+Call `loadResearchHistory(range)` in `web/src/historyExport.ts` to obtain the canonical
+`ResearchHistory` object in memory. All renderers should use this object. Its
+`schema_version` is 1. The UTC `export_date` and inclusive `range` come from the first
+page. The presets `week`, `month` and `three_months` cover 7, 30 and 90 dates
+including today. `all` has a null start date. The filter uses delivery date, not
+publication date.
+
+- `profile` is the current research configuration or null. It excludes account,
+  credential and delivery fields. Treat research interests and history as private.
+- `publications` contains deduplicated metadata, source links, aliases and cached
+  OpenAlex IDs. Author coverage distinguishes a source byline, key authors only
+  and unavailable authors. A null reference list means citation coverage is unknown.
+- `digests` lists dates oldest first. Each ranked entry references a publication by
+  `publication_id` and retains its recorded summary and relevance score. The store
+  merges repeated sightings and preserves only the first delivery date. Exports
+  cannot reconstruct overwritten snapshots or missing historical metadata.
+
+Send `{"range":"week"}` to start. Pass the same range and the returned `next_cursor`
+as `cursor` in the next POST body until `next_cursor` is null, even after an empty
+page. The cursor is private pagination state and must stay out of URLs, logs and files.
+The first page includes the profile. Each page reads at most 100 history items before
+filtering. The end date stays fixed across pages, but concurrent writes are not
+isolated by a database snapshot.
+
+The authenticated route uses the existing API Gateway, Lambda and provisioned table.
+There is no separate fixed route fee. Each page uses an API request, a Lambda
+invocation and a DynamoDB Query. The first page also reads preferences. The table
+sorts by paper ID, so even a short range reads the user's history partition under
+`HIST#`. Extra bylines and dates enlarge delivered records. Export makes no external
+academic or LLM requests and creates no server-side files.
 
 ## Frontend
 
