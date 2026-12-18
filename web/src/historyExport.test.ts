@@ -27,7 +27,7 @@ it("continues past filtered pages and keeps the initial profile out of subsequen
   request.mockResolvedValueOnce({ ...page, profile, next_cursor: cursor })
     .mockResolvedValueOnce({ ...page, records: [row("2026-01-02", 1, ["12"], { pmid: "12" })] });
   const result = await loadResearchHistory("all");
-  expect(request).toHaveBeenNthCalledWith(2, "POST", "/me/history/export", { range: "all", cursor });
+  expect(request).toHaveBeenNthCalledWith(2, "POST", "/me/history/export", { range: "all", cursor }, undefined);
   expect(result.profile).toEqual(profile);
   expect(result.digests[0].papers[0]).toEqual({
     rank: 1, publication_id: "pmid:12", summary: "Original\nsummary", relevance: 0,
@@ -152,4 +152,14 @@ it("does not invent coauthors by combining the bylines of merged versions", asyn
   expect(graph.edges.map((e) => [e.source, e.target])).toEqual([
     ["openalex:A1", "openalex:A2"], ["openalex:A2", "openalex:A3"],
   ]);
+});
+
+it("stops pagination on cancellation even if the current response arrives late", async () => {
+  const controller = new AbortController();
+  request.mockImplementationOnce(async () => {
+    controller.abort();
+    return { ...page, next_cursor: cursor };
+  });
+  await expect(loadResearchHistory("all", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+  expect(request).toHaveBeenCalledExactlyOnceWith("POST", "/me/history/export", { range: "all", cursor: null }, controller.signal);
 });

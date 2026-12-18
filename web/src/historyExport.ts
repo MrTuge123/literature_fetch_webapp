@@ -107,12 +107,14 @@ function assemble(rows: Row[]): Pick<ResearchHistory, "publications" | "digests"
   };
 }
 
-export async function loadResearchHistory(range: HistoryRange): Promise<ResearchHistory> {
+export async function loadResearchHistory(range: HistoryRange, signal?: AbortSignal): Promise<ResearchHistory> {
   const rows: Row[] = [];
   let cursor: Page["next_cursor"] = null;
   let first: Page | undefined;
   do {
-    const page: Page = await api<Page>("POST", "/me/history/export", { range, cursor });
+    signal?.throwIfAborted();
+    const page: Page = await api<Page>("POST", "/me/history/export", { range, cursor }, signal);
+    signal?.throwIfAborted();
     if (page.schema_version !== 1 || page.range.preset !== range || page.next_cursor === undefined ||
         (cursor && cursor.after === page.next_cursor?.after) ||
         (first && first.export_date !== page.export_date)) {

@@ -186,9 +186,16 @@ A React + Vite single-page app, built to static files in S3 and served through C
 | Landing | `/` | What it does, Sign in, Sign up with invite code |
 | Sign up / sign in | `/login` | Email + password, email verification code, invite code |
 | Preferences | `/settings` | The form below, Save, Preview, Send test |
-| Past digests | `/digests` | List by date; click to read papers and summaries |
+| Past digests | `/digests` | Read digests by date and export history in Markdown, JSON or PDF |
 | Account | `/account` | Pause digests, delete account |
 | Admin | `/admin` | Create invite codes (admins only) |
+
+**Export History** opens a dialog on Past digests. It defaults to Markdown,
+the past 30 days and all seven content options. Choices stay in memory while
+the page is open. All history includes deliveries beyond the 20 dates displayed.
+A range with no deliveries offers a chance to change the range without saving an
+empty file. Cancel, Escape and closing the dialog stop pending requests and
+prevent the file from downloading. A failed export can be retried in place.
 
 **Preferences form** (fields mirror `_template.yaml`):
 

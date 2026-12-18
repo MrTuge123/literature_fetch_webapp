@@ -237,3 +237,32 @@ it("supports empty reports, absent references and summaries longer than one page
   const pdf = await (await historyFile(h, "pdf", { citations: false, collaborations: false })).text();
   expect(pdf.match(/\/Type \/Page\b/g)!.length).toBeGreaterThan(2);
 });
+
+it("lets the dialog offer another range without downloading an empty file", async () => {
+  const { create } = browser();
+  vi.mocked(api).mockResolvedValueOnce({
+    schema_version: 1, export_date: "2026-10-31", next_cursor: null, profile: null, records: [],
+    range: { preset: "week", start: "2026-10-25", end: "2026-10-31" },
+  });
+  expect(await downloadHistory("week", "markdown")).toBeNull();
+  expect(create).not.toHaveBeenCalled();
+});
+
+it("does not save a file if cancelled during generation", async () => {
+  const { create } = browser();
+  const controller = new AbortController();
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, "digest").mockImplementationOnce((algorithm, data) => {
+    controller.abort();
+    return digest(algorithm, data);
+  });
+  const h = await history();
+  const p = h.publications[0];
+  vi.mocked(api).mockResolvedValueOnce({
+    schema_version: 1, export_date: h.export_date, range: h.range, next_cursor: null, profile: null,
+    records: [{ date: h.digests[0].date, rank: 1, summary: null, relevance: null, publication: p }],
+  });
+  await expect(downloadHistory("month", "json", { links: false }, controller.signal))
+    .rejects.toMatchObject({ name: "AbortError" });
+  expect(create).not.toHaveBeenCalled();
+});

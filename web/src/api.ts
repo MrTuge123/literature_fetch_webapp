@@ -21,7 +21,9 @@ export async function idToken(forceRefresh = false): Promise<string | undefined>
   return session.tokens?.idToken?.toString();
 }
 
-export async function api<T>(method: "GET" | "PUT" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
+export async function api<T>(
+  method: "GET" | "PUT" | "POST" | "DELETE", path: string, body?: unknown, signal?: AbortSignal,
+): Promise<T> {
   const token = await idToken();
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -30,13 +32,16 @@ export async function api<T>(method: "GET" | "PUT" | "POST" | "DELETE", path: st
   try {
     res = await fetch(API_URL + path, {
       method,
+      signal,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
+    signal?.throwIfAborted();
     throw new ApiError(0, "network", "Couldn't reach the API (offline, or blocked by CORS).");
   }
   const data = await res.json().catch(() => ({}));
+  signal?.throwIfAborted();
   if (!res.ok) {
     const message =
       data.message ??

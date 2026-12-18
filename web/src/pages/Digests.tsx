@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errorText, type Digest } from "../api";
+import ExportHistory from "../components/ExportHistory";
 import PaperGraph from "../components/PaperGraph";
 import { Alert, Loading } from "../components/ui";
 import { formatDay } from "../graph";
@@ -24,7 +25,10 @@ export default function Digests() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">Past digests</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Past digests</h1>
+        <ExportHistory disabled={!digests.length} />
+      </div>
       {!digests.length && <p className="text-sm text-slate-500">No digests yet: your first one arrives on the next weekly run.</p>}
       {digests.map((d, i) => (
         <details
