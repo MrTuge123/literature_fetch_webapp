@@ -177,6 +177,49 @@ fonts only for PDF downloads, with additional local Noto font subsets for
 East Asian text when present. It does not send report content to a PDF service.
 Publication and DOI links are clickable. Rendering never fetches their targets.
 
+#### Export verification and cost
+
+The offline test uses two accounts with the same 520 paper IDs and different
+profiles and summaries. Each has 52 weekly digests with five delivered papers
+and five unsent candidates per week. The last digest falls on the export date.
+Run the handler test from the repository root to print timings and response sizes.
+
+```sh
+python3.12 -m pytest -q -s tests/test_http.py -k year_of_weekly
+(cd web && npm test)
+```
+
+One local run produced the results below. Handler time covers all six calls
+against moto. Browser time runs from clicking Download to Chromium starting
+the download, replaying the synthetic responses from pytest's temporary directory.
+These are separate measurements. The first PDF also loaded the PDF module.
+
+| Range | Papers | Response bytes | Handler | Markdown | JSON | PDF |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 7 days | 5 | 5,712 | 65 ms | 54 ms | 58 ms | 226 ms |
+| 30 days | 25 | 19,846 | 122 ms | 55 ms | 53 ms | 118 ms |
+| 90 days | 65 | 48,314 | 290 ms | 53 ms | 55 ms | 156 ms |
+| All history | 260 | 188,058 | 810 ms | 58 ms | 60 ms | 318 ms |
+
+All 12 files preserved the expected summaries in delivery order. Each download
+used six POSTs, six DynamoDB queries, one preferences read and no academic or
+LLM calls. A shorter range reduced response bytes but left query count unchanged.
+[DynamoDB applies filters after reading](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Query.Other.html).
+Larger records can reach the 1 MB page limit earlier. Concurrent exports share
+the table's [10 provisioned read units](https://aws.amazon.com/dynamodb/pricing/provisioned/)
+with other requests and can be throttled.
+
+For 1,000 downloads of this size in Ohio, budget about **$0.017** for 6,000
+[HTTP API requests](https://aws.amazon.com/api-gateway/pricing/) ($1 per million)
+and [Lambda](https://aws.amazon.com/lambda/pricing/) ($0.20 per million requests
+plus $0.0000133334 per GB-second). This assumes the existing 512 MB Arm function
+bills 250 ms per page. Production latency and billing were not measured.
+At $0.09/GB, the all-history response bodies would add about $0.016 if the
+[transfer allowance](https://aws.amazon.com/ec2/pricing/on-demand/) is exhausted.
+The browser creates the files locally. This estimate excludes credits, static
+assets, authentication, preflight requests, retries and logging. It assumes
+unchanged provisioned capacity and adds no new AWS resources.
+
 ## Frontend
 
 A React + Vite single-page app, built to static files in S3 and served through CloudFront. Login uses the Amplify JS library's `Auth` module with your Cognito pool; Amplify Hosting itself is not used.

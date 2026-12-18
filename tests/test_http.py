@@ -1,12 +1,14 @@
 """The API Lambda, called the way API Gateway calls it (HTTP API v2 events with the claims of a
 checked Cognito ID token), against moto's DynamoDB and Parameter Store."""
 import json
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import boto3
 import pytest
 
-from api import http
-from digest import env, history, paper
+from api import history_export, http
+from digest import env, history, paper, usage
 from digest.dynamo_store import DynamoStore
 
 ALICE = {"sub": "alice-0001", "email": "alice@umich.edu"}
@@ -315,7 +317,6 @@ def test_history_export_only_includes_own_deliveries_and_research_settings(monke
 
 @pytest.mark.parametrize("preset,days", [("week", 7), ("month", 30), ("three_months", 90), ("all", None)])
 def test_export_range_boundaries_and_legacy_fields(dynamo_table, preset, days):
-    from datetime import datetime, timedelta, timezone
     today = datetime.now(timezone.utc).date()
     for age in (-1, 0, 6, 7, 29, 30, 89, 90, 1000):
         record = {"posted_at": (today - timedelta(days=age)).isoformat(), "title": str(age),
@@ -330,6 +331,65 @@ def test_export_range_boundaries_and_legacy_fields(dynamo_table, preset, days):
         n for n in (0, 6, 7, 29, 30, 89, 90, 1000) if days is None or n < days]
     assert all(p["authors"] == ["Lee"] and p["author_coverage"] == "key" for p in pubs)
     assert all(p["publication_date"] is None and p["references"] is None for p in pubs)
+
+
+def test_export_year_of_weekly_digests(dynamo_table, tmp_path):
+    """Exercise the handler with overlapping paper IDs and different private summaries."""
+    now = datetime(2026, 10, 31, tzinfo=timezone.utc)
+    for user, owner in [(ALICE, "Alice"), (BOB, "Bob")]:
+        settings = {**SETTINGS, "topic": owner + " research interests", "name": owner}
+        assert call("PUT", "/me/preferences", settings, claims=user)[0] == 200
+        with dynamo_table.batch_writer() as batch:
+            for n in range(520):
+                week, rank = divmod(n, 10)
+                record = {"title": f"Measuring tree cover along urban footpaths in district {n}",
+                          "doi": f"10.1234/sample.{n}", "openalex_id": f"W{n+1}",
+                          "sources": ["PubMed"], "journal": "Example Journal", "year": 2025,
+                          "author_ids": ["A1", f"A{week+2}"], "author_names": ["Lee", f"Chen {week}"]}
+                if rank < 5:
+                    record.update(posted_at=(now.date() - timedelta(weeks=week)).isoformat(),
+                                  summary=f"{owner} sample {n:04d}. The study compared two survey methods.",
+                                  rank=rank + 1, relevance=8, references=[f"W{n}"] if rank else [])
+                batch.put_item(Item={"PK": "USER#" + user["sub"], "SK": f"HIST#{n:04d}", "record": record})
+
+    with patch.object(history_export, "datetime") as clock:
+        clock.now.return_value = now
+        alice = call("POST", EXPORT, {"range": "all"})[1]
+        bob = call("POST", EXPORT, {"range": "all"}, claims=BOB)[1]
+        assert bob["profile"]["topic"] == "Bob research interests"
+        assert "Alice" not in json.dumps(bob)
+        body = {"range": "all", "cursor": alice["next_cursor"]}
+        assert call("POST", EXPORT, body, claims=BOB)[0] == 400
+        # A caller can change the sort key, but the token still determines the partition.
+        body["cursor"] = {**bob["next_cursor"], "after": "HIST#0100"}
+        status, second = call("POST", EXPORT, body, claims=BOB)
+        assert status == 200 and second["records"][0]["summary"].startswith("Bob sample 0101")
+        assert "Alice" not in json.dumps(second)
+
+        for preset, weeks in [("week", 1), ("month", 5), ("three_months", 13), ("all", 52)]:
+            pages = []
+            cursor = None
+            with usage.capture() as meter:
+                for _ in range(6):
+                    status, page = call("POST", EXPORT, {"range": preset, "cursor": cursor})
+                    assert status == 200
+                    pages.append(page)
+                    cursor = page["next_cursor"]
+                    if not cursor:
+                        break
+            stats = meter.snapshot(None)
+            assert len(pages) == 6 and cursor is None
+            assert stats["api_calls"] == {"dynamodb": 7}  # six queries and one profile read
+            assert pages[0]["profile"]["topic"] == "Alice research interests"
+            assert all(p["profile"] is None for p in pages[1:])
+            rows = [row for p in pages for row in p["records"]]
+            assert [row["summary"].split(".")[0] for row in rows] == [
+                f"Alice sample {10*w+r:04d}" for w in range(weeks) for r in range(5)]
+            assert "Bob" not in json.dumps(pages)
+            # Keep the synthetic responses in pytest's temporary directory for offline replay.
+            (tmp_path / f"{preset}.json").write_text(json.dumps(pages))
+            size = sum(len(json.dumps(p).encode()) for p in pages)
+            print(preset, len(rows), "papers,", size, "bytes,", stats["duration_ms"], "ms")
 
 
 def test_export_empty_page_continues_beyond_twenty_dates(dynamo_table):

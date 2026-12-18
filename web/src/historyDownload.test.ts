@@ -151,6 +151,43 @@ it("propagates retrieval errors without starting a download", async () => {
   expect(create).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["week", "2026-10-25"], ["month", "2026-10-02"],
+  ["three_months", "2026-08-03"], ["all", null],
+] as const)("downloads every format for %s after a filtered page", async (preset, start) => {
+  const { create, anchor } = browser();
+  const end = "2026-10-31", date = start ?? "2024-01-01";
+  const range = { preset, start, end };
+  const cursor = { after: "HIST#100", as_of: end, scope: "test" };
+  const page = { schema_version: 1, export_date: end, range, profile: null };
+  const publication = paper("1", "First delivery");
+  const record = { date, rank: 1, summary: "Saved summary", relevance: 4, publication };
+  for (const [format, ext] of [["markdown", "md"], ["json", "json"], ["pdf", "pdf"]] as const) {
+    vi.mocked(api).mockClear().mockResolvedValueOnce({ ...page, records: [], next_cursor: cursor })
+      .mockResolvedValueOnce({ ...page, records: [record], next_cursor: null });
+    const name = `litfetch-history-${preset}-${end}.${ext}`;
+    expect(await downloadHistory(preset, format)).toBe(name);
+    expect(anchor.download).toBe(name);
+    expect(api).toHaveBeenCalledTimes(2);
+    expect(api).toHaveBeenNthCalledWith(1, "POST", "/me/history/export", { range: preset, cursor: null }, undefined);
+    expect(api).toHaveBeenNthCalledWith(2, "POST", "/me/history/export", { range: preset, cursor }, undefined);
+    const file = create.mock.lastCall![0] as File;
+    const text = await file.text();
+    if (format === "json") {
+      expect(JSON.parse(text)).toMatchObject({ range, digests: [{ date, papers: [{ summary: record.summary }] }] });
+    } else if (format === "markdown") {
+      expect(text).toContain(start ? `${start} through ${end}` : `All history through ${end}`);
+      expect(text).toContain(`## ${date}`);
+      expect(text).toContain(record.summary);
+    } else {
+      expect(text.startsWith("%PDF-")).toBe(true);
+      expect(text).toContain("https://doi.org/10.1/1");
+      expect(text.trimEnd().endsWith("%%EOF")).toBe(true);
+    }
+  }
+  expect(anchor.click).toHaveBeenCalledTimes(3);
+});
+
 it("keeps format selections and graph references consistent across all 128 combinations", async () => {
   const h = await history();
   const keys = Object.keys(allContent) as (keyof HistoryContent)[];
