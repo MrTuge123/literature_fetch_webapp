@@ -15,7 +15,7 @@ SES sender (Parameter Store /litfetch/SES_FROM):
 Recipients, per subscriber under outputs.email:
     to: [a@umich.edu, b@umich.edu]      and/or
     to_env: EMAIL_TO_WANG_LAB           (a secret holding comma-separated addresses)
-Recipients are Bcc'd, so they don't see each other's addresses.
+Digest recipients are Bcc'd. Invitations address one recipient directly.
 """
 import datetime as dt
 import html
@@ -31,7 +31,7 @@ from digest.notify.format import (CONNECTIONS_TITLE, ZH_LABEL, connection_lines,
                                   impact_line, stats_line)
 
 NAME = "Email"
-SENDER_NAME = "Paper Digest"
+SENDER_NAME = "LitFetch: Paper Digest"
 REQUIRED = {"smtp": ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD"), "ses": ("SES_FROM",)}
 SES_BATCH = 50                       # SES takes at most 50 recipients per message
 
@@ -211,20 +211,22 @@ def _connect(host, port, ctx):
     return server
 
 
-def _address(msg, sender):
-    """From and To are the sender; the real recipients only go to the server (like Bcc), so
-    they don't see each other's addresses."""
-    for h in ("From", "To"):
-        del msg[h]
+def _address(msg, sender, recipients):
+    """Keep an explicit To only for a message addressed to its sole recipient."""
+    del msg["From"]
     msg["From"] = formataddr((SENDER_NAME, sender))
-    msg["To"] = formataddr((SENDER_NAME, sender))
+    to = msg.get("To")
+    if not (len(recipients) == 1 and to and len(to.addresses) == 1
+            and to.addresses[0].addr_spec == recipients[0]):
+        del msg["To"]
+        msg["To"] = msg["From"]
 
 
 def send(recipients, msg):
     """Send the message to every recipient, through SES or SMTP (see via())."""
     if via() == "ses":
         return _send_ses(list(recipients), msg)
-    return _send_smtp(recipients, msg)
+    return _send_smtp(list(recipients), msg)
 
 
 def _ses_client():
@@ -240,7 +242,7 @@ def _send_ses(recipients, msg):
     sender = env.get("SES_FROM")
     if not sender:
         raise RuntimeError("SES_FROM isn't set (Parameter Store /litfetch/SES_FROM)")
-    _address(msg, sender)
+    _address(msg, sender, recipients)
     raw = msg.as_bytes()
     client = _ses_client()
     for i in range(0, len(recipients), SES_BATCH):
@@ -263,7 +265,7 @@ def _send_smtp(recipients, msg):
     host, port = env.get("SMTP_HOST"), int(env.get("SMTP_PORT") or 587)
     user, password = env.get("SMTP_USER"), (env.get("SMTP_PASSWORD") or "").replace(" ", "")
     sender = env.get("SMTP_FROM") or user
-    _address(msg, sender)
+    _address(msg, sender, recipients)
     ctx = ssl.create_default_context()
     ports = [port] + [p for p in (587, 465) if p != port and port in (587, 465)]
     attempts = [(p, wait) for wait in (0, 15) for p in ports]     # every port, then again after 15 s

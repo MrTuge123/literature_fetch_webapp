@@ -234,7 +234,13 @@ REQUEST = {"name": "Ann Lee", "email": "Ann@UMich.edu", "note": "PhD student, ca
 def sent(monkeypatch):
     """Emails the API sends, as (to, subject, text); SMTP login of the bot in the environment."""
     out = []
-    monkeypatch.setattr(http, "_send_email", lambda to, subject, text: out.append((to, subject, text)))
+    def capture(recipients, msg):
+        to, = recipients
+        if msg["To"]:
+            assert msg["To"].addresses[0].addr_spec == to
+        out.append((to, msg["Subject"], msg.get_body(("plain",)).get_content()))
+
+    monkeypatch.setattr("digest.notify.mail.send", capture)
     boto3.client("ssm", region_name="us-east-2").put_parameter(      # the API reads Parameter Store
         Name="/litfetch/SMTP_USER", Value="literaturebot@gmail.com", Type="SecureString")
     monkeypatch.setenv("LITFETCH_SITE_URL", "https://site.example/")
@@ -279,7 +285,8 @@ def test_admin_approves_a_request_and_the_person_gets_a_link(sent):
     assert status == 200 and body["emailed"] is True
     assert body["link"] == f"https://site.example/login?invite={body['code']}"
     to, subject, text = sent[-1]
-    assert to == "ann@umich.edu" and body["link"] in text and "valid 7 days" in text
+    assert to == "ann@umich.edu" and body["link"] in text and "expires in 7 days" in text
+    assert subject == "Your LitFetch invitation | Meng Wang Lab" and "Dear Ann Lee," in text
     invite = next(i for i in DynamoStore().list_invites() if i["code"] == body["code"])
     assert invite["created_by"] == "tiger@umich.edu" and invite["note"] == "request: Ann Lee"
     assert call("POST", "/admin/invite-requests/approve", {"email": "ann@umich.edu"}, claims=ADMIN)[0] == 409
@@ -295,7 +302,7 @@ def test_admin_rejects_a_request(sent):
 
 def test_approval_still_returns_the_code_if_the_email_fails(sent, monkeypatch):
     request()
-    monkeypatch.setattr(http, "_send_email", lambda *a: (_ for _ in ()).throw(RuntimeError("SMTP down")))
+    monkeypatch.setattr("digest.notify.mail.send", lambda *a: (_ for _ in ()).throw(RuntimeError("SMTP down")))
     status, body = call("POST", "/admin/invite-requests/approve", {"email": "ann@umich.edu"}, claims=ADMIN)
     assert status == 200 and body["emailed"] is False and "SMTP down" in body["email_error"] and body["code"]
 
@@ -480,13 +487,17 @@ def test_bulk_personalized_messages(monkeypatch):
         assert send.call_count == 2
         (to, msg), (to2, msg2) = [c.args for c in send.call_args_list]
         assert to == ["a@example.org"] and to2 == ["b@example.org"]
-        assert msg["Subject"] == "Your invitation to LitFetch"
+        assert msg["Subject"] == "Your LitFetch invitation | Meng Wang Lab"
+        assert msg["To"].addresses[0].display_name == "A & B"
+        assert msg["To"].addresses[0].addr_spec == to[0]
+        assert msg2["To"] == to2[0]
         plain = msg.get_body(("plain",)).get_content()
         rich = msg.get_body(("html",)).get_content()
         link = "https://site.example/login?invite=" + BULK["code"]
         assert "Dear A & B," in plain and "Dear A &amp; B," in rich
-        assert link in plain and f'href="{link}"' in rich and "Register for LitFetch" in rich
-        assert "each Monday" in plain and "14 days" in plain and len(plain.split()) < 100
+        assert link in plain and f'href="{link}"' in rich and "Create your LitFetch account" in rich
+        assert all("Meng Wang Lab at the University of Michigan" in part for part in (plain, rich))
+        assert "every Monday" in plain and "14 days" in plain and len(plain.split()) < 100
         second = msg2.get_body(("plain",)).get_content()
         assert second.startswith("Hello,") and "1 day and" in second and other["code"] in second
         assert BULK["code"] not in second and other["code"] not in plain
@@ -505,3 +516,11 @@ def test_bulk_retry_reuses_link(monkeypatch):
         assert call("POST", SEND_INVITE, BULK, claims=ADMIN)[0] == 200
         assert send.call_count == 2
         assert len(DynamoStore().list_invites()) == 1
+
+
+def test_approval_without_site_keeps_manual_code(sent, monkeypatch):
+    request()
+    monkeypatch.delenv("LITFETCH_SITE_URL")
+    status, body = call("POST", "/admin/invite-requests/approve", {"email": "ann@umich.edu"}, claims=ADMIN)
+    assert status == 200 and body["emailed"] and body["link"] is None
+    assert f"Invite code: {body['code']}" in sent[-1][2]

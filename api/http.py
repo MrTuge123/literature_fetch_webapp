@@ -31,6 +31,7 @@ import json
 import os
 import re
 import traceback
+from email.headerregistry import Address
 from email.message import EmailMessage
 
 from pydantic import ValidationError
@@ -342,26 +343,28 @@ def _request_email(body):
     return email
 
 
-def _invitation_message(name, link, days):
+def _invitation_message(name, email, code, days, link):
+    name = " ".join(name.split())
     duration = "1 day" if days == 1 else f"{days} days"
+    action = "Create your LitFetch account"
     paragraphs = [
         f"Dear {name}," if name else "Hello,",
         "Thank you for your interest in LitFetch!",
-        "LitFetch delivers a personalized weekly digest of newly published research papers "
-        "tailored to your scientific interests.",
-        "Please register using your personal invitation link below.",
-        None,  # registration button
-        "Once registered, describe your research interests in Settings and save your preferences "
-        "to start receiving your weekly digest each Monday.",
-        f"Your invitation link is valid for {duration} and can only be used once.",
-        "Best,\nThe LitFetch Team",
+        "Developed by the Meng Wang Lab at the University of Michigan, LitFetch helps researchers "
+        "stay up to date with newly published papers through personalized weekly digests.",
+        "Please use the link below to create your account." if link else "Use this code to sign up.",
+        None if link else f"Invite code: {code}",
+        "Once registered, save your research interests in Settings to receive your digest every Monday.",
+        f"Your invitation expires in {duration} and can only be used once.",
+        "Best,\nThe LitFetch Team\nMeng Wang Lab\nUniversity of Michigan",
     ]
     msg = EmailMessage()
-    msg["Subject"] = "Your invitation to LitFetch"
-    msg.set_content("\n\n".join(p or f"Register for LitFetch: {link}" for p in paragraphs))
-    button = (f'<a href="{html.escape(link)}" style="display:inline-block;padding:12px 20px;'
+    msg["To"] = Address(display_name=name, addr_spec=email)
+    msg["Subject"] = "Your LitFetch invitation | Meng Wang Lab"
+    msg.set_content("\n\n".join(p or f"{action}: {link}" for p in paragraphs))
+    button = (f'<a href="{html.escape(link or "")}" style="display:inline-block;padding:12px 20px;'
               'background:#4338ca;color:white;border-radius:6px;text-decoration:none;'
-              'font-weight:bold">Register for LitFetch</a>')
+              f'font-weight:bold">{action}</a>')
     body = "".join("<p>" + (html.escape(p).replace("\n", "<br>") if p else button) + "</p>"
                    for p in paragraphs)
     msg.add_alternative(f'<div style="font:16px/1.5 Arial,sans-serif;color:#1f2937">{body}</div>',
@@ -394,7 +397,7 @@ def send_invite(user, event):
     if state == "unavailable":
         raise HttpError(409, "unavailable", "This link is no longer available.")
     if state == "ready":
-        msg = _invitation_message(name.strip(), f"{_site()}/login?invite={code}", days)
+        msg = _invitation_message(name, email, code, days, f"{_site()}/login?invite={code}")
         try:
             mail.send([email], msg)
         except Exception as exc:
@@ -458,13 +461,9 @@ def approve_invite_request(user, event):
     if req is None:                                       # decided by someone else just now
         raise HttpError(409, "not_pending", "that request was just decided")
     link = f"{_site()}/login?invite={code}" if _site() else None
-    text = (f"Hi {req['name']},\n\nYour request to join Literature Fetch was approved.\n\n"
-            + (f"Sign up here (your invite code is filled in): {link}\n\n" if link else "")
-            + f"Invite code: {code} (one sign-up, valid {days} days)\n\n"
-            "After signing up, describe your research topic on the Settings page and click Save "
-            "to start getting a weekly digest of new papers.\n")
+    from digest.notify import mail
     try:
-        _send_email(email, "Your Literature Fetch invite", text)
+        mail.send([email], _invitation_message(req["name"], email, code, days, link))
         emailed, problem = True, None
     except Exception as e:
         emailed, problem = False, str(e)[:200]

@@ -1,5 +1,6 @@
 """Email through SES (M8): what mail.send hands to SES, and how its errors are reported."""
 from email.message import EmailMessage
+from unittest.mock import MagicMock
 
 import pytest
 from botocore.exceptions import ClientError
@@ -56,7 +57,7 @@ def test_sends_raw_message_from_ses_from_with_recipients_hidden(ses):
     assert call["FromEmailAddress"] == "digest@example.edu"
     assert call["Destination"] == {"ToAddresses": ["a@umich.edu", "b@umich.edu"]}
     raw = call["Content"]["Raw"]["Data"].decode()
-    assert "From: Paper Digest <digest@example.edu>" in raw
+    assert 'From: "LitFetch: Paper Digest" <digest@example.edu>' in raw
     assert "a@umich.edu" not in raw and "b@umich.edu" not in raw          # like Bcc
     assert "Subject: 3 new papers" in raw
 
@@ -83,3 +84,33 @@ def test_missing_sender_is_reported(ses):
 
 def test_destination_with_ses_needs_no_smtp_login(ses):
     assert mail.destination({"to": ["a@umich.edu"]}) == (["a@umich.edu"], None)
+
+
+def test_direct_to_is_kept_only_for_one_matching_recipient(ses):
+    msg = message()
+    msg["To"] = "Taylor <taylor@example.org>"
+    mail.send(["taylor@example.org"], msg)
+    assert b"To: Taylor <taylor@example.org>" in ses.calls[0]["Content"]["Raw"]["Data"]
+    mail.send(["taylor@example.org", "b@example.org"], msg)
+    assert b"taylor@example.org" not in ses.calls[1]["Content"]["Raw"]["Data"]
+
+
+def test_smtp_invitation_headers_and_digest_privacy(monkeypatch):
+    from api.http import _invitation_message
+
+    monkeypatch.setenv("LITFETCH_EMAIL_VIA", "smtp")
+    monkeypatch.setattr(mail.env, "get", {"SMTP_HOST": "example.org", "SMTP_USER": "bot@example.org",
+                                         "SMTP_PASSWORD": "mock"}.get)
+    connect = MagicMock()
+    monkeypatch.setattr(mail, "_connect", connect)
+    recipient = "a@example.org"
+    msg = _invitation_message("Lee, Ann", recipient, "TEST", 14, "https://example.org/login?invite=TEST")
+    mail.send([recipient], msg)
+    sent = connect.return_value.__enter__.return_value.send_message.call_args
+    assert sent.kwargs == {"from_addr": "bot@example.org", "to_addrs": [recipient]}
+    assert sent.args[0]["From"].addresses[0].display_name == "LitFetch: Paper Digest"
+    assert sent.args[0]["To"].addresses[0].display_name == "Lee, Ann"
+    assert sent.args[0]["To"].addresses[0].addr_spec == recipient
+    digest = message()
+    mail.send([recipient], digest)
+    assert digest["To"] == digest["From"] and recipient not in digest.as_string()
