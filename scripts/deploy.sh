@@ -16,6 +16,18 @@ if [ "$branch" != main ] && [ -z "${ALLOW_BRANCH:-}" ]; then
 fi
 git diff --quiet HEAD || echo "Note: you have uncommitted changes; they will be deployed too."
 
+profile=${AWS_PROFILE_NAME:-litfetch}
+echo "== Checking AWS session ($profile, us-east-2)"
+if ! error=$(aws sts get-caller-identity --profile "$profile" --region us-east-2 2>&1 >/dev/null); then
+  echo "$error" >&2
+  case "$error" in
+    *"session has expired"*|*ExpiredToken*|*"Token has expired"*)
+      echo "AWS session expired. Sign in again with aws login --profile $profile --region us-east-2, then retry deployment." >&2
+      ;;
+  esac
+  exit 1
+fi
+
 echo "== 1/3 tests"
 "${PYTHON:-python}" -m pytest -q
 (cd web && npm test --silent)
@@ -28,4 +40,4 @@ echo "== 3/3 deploy"
 cd infra
 # shellcheck disable=SC1091
 source .venv/bin/activate
-cdk deploy "$@" --profile "${AWS_PROFILE_NAME:-litfetch}"
+cdk deploy "$@" --profile "$profile"
