@@ -277,6 +277,34 @@ class DynamoStore:
                                  "note": note, "expires_at": expires})
         return codes
 
+    def prepare_email_invite(self, code, email, days, created_by):
+        """Reserve a browser-generated code once, including across retries after a timeout."""
+        key = {"PK": f"INVITE#{code}", "SK": "META"}
+        now = dt.datetime.now(dt.timezone.utc)
+        recipient = hashlib.sha256(email.encode()).hexdigest()
+        expires = (now + dt.timedelta(days=days)).isoformat(timespec="seconds")
+        try:
+            self.table.put_item(
+                Item={**key, "created_by": created_by, "note": "Bulk invite", "expires_at": expires,
+                      "recipient_hash": recipient, "days": days},
+                ConditionExpression="attribute_not_exists(PK)")
+            return "ready"
+        except ClientError as e:
+            if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+        item = self.table.get_item(Key=key, ConsistentRead=True).get("Item", {})
+        if (item.get("recipient_hash") != recipient or item.get("created_by") != created_by
+                or item.get("days") != days or "used_by" in item
+                or item["expires_at"] <= now.isoformat(timespec="seconds")):
+            return "unavailable"
+        return "sent" if item.get("emailed") else "ready"
+
+    def mark_invite_emailed(self, code):
+        self.table.update_item(Key={"PK": f"INVITE#{code}", "SK": "META"},
+                               UpdateExpression="SET emailed = :sent",
+                               ExpressionAttributeValues={":sent": True},
+                               ConditionExpression="attribute_exists(PK)")
+
     def use_invite(self, code, email):
         """Mark an invite used by `email`. False if it doesn't exist, was used, or expired."""
         if not code:

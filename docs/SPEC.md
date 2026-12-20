@@ -81,6 +81,7 @@ One Lambda (`api`) behind an HTTP API serves every route. It uses AWS Lambda Pow
 | POST | `/me/history/export` | Read one page of sent papers for export | Cognito JWT required. See the history export contract below. |
 | GET | `/me/graph?date=` | How one digest's papers link to earlier ones (shared references) | Reads history only; no OpenAlex or LLM calls |
 | DELETE | `/me` | Delete account and all items |  |
+| POST | `/admin/invites/send` | Admin only. Email one single-use link per request. The Admin page previews up to 20 recipients and retries failed sends with the same code. |
 | POST | `/admin/invites` | Create invite codes | Cognito `admins` group only |
 
 **Invite check:** a Cognito pre-sign-up Lambda rejects sign-ups without a valid, unused invite code and marks the code used.

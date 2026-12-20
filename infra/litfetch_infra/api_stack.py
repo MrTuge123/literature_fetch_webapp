@@ -43,6 +43,7 @@ LOGIN_ROUTES = {
     "/me/digests": [M.GET],
     "/me/history/export": [M.POST],
     "/me/graph": [M.GET],
+    "/admin/invites/send": [M.POST],
     "/admin/invites": [M.GET, M.POST],
     "/admin/invite-requests": [M.GET],
     "/admin/invite-requests/approve": [M.POST],

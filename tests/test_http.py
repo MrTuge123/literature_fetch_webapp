@@ -450,3 +450,58 @@ def test_export_keeps_author_ids_without_matching_display_names(dynamo_table):
     assert pub["researchers"] == [{"id": "A1", "name": "Park"}, {"id": "A2", "name": None},
                                   {"id": "A3", "name": "Chen"}]
     assert pub["openalex_id"] == "W41" and "openalex:W41" in pub["aliases"]
+
+
+SEND_INVITE = "/admin/invites/send"
+BULK = {"email": "A@example.org", "name": "A & B", "code": "ABCDEF0123456789"}
+
+
+def test_bulk_validation(monkeypatch):
+    monkeypatch.setenv("LITFETCH_SITE_URL", "https://site.example")
+    with patch("digest.notify.mail.send") as send:
+        assert call("POST", SEND_INVITE, BULK)[0] == 403
+        assert call("POST", SEND_INVITE, BULK, claims=None)[0] == 401
+        for change in ({"days": 0}, {"days": 61}, {"days": True}, {"name": "X\nY"},
+                       {"email": "a..b@example.org"}, {"email": "a@-example.org"},
+                       {"code": "invalid"}, {"email": "a,b@example.org"}, {"email": "bad"}):
+            assert call("POST", SEND_INVITE, {**BULK, **change}, claims=ADMIN)[0] == 400
+        monkeypatch.delenv("LITFETCH_SITE_URL")
+        assert call("POST", SEND_INVITE, BULK, claims=ADMIN)[0] == 503
+        send.assert_not_called()
+        assert not DynamoStore().list_invites()
+
+
+def test_bulk_personalized_messages(monkeypatch):
+    monkeypatch.setenv("LITFETCH_SITE_URL", "https://site.example/")
+    other = {"email": "b@example.org", "code": "0123456789ABCDEF", "days": 1}
+    with patch("digest.notify.mail.send") as send:
+        for person in (BULK, other, BULK):
+            assert call("POST", SEND_INVITE, person, claims=ADMIN) == (200, {"emailed": True})
+        assert send.call_count == 2
+        (to, msg), (to2, msg2) = [c.args for c in send.call_args_list]
+        assert to == ["a@example.org"] and to2 == ["b@example.org"]
+        assert msg["Subject"] == "Your invitation to LitFetch"
+        plain = msg.get_body(("plain",)).get_content()
+        rich = msg.get_body(("html",)).get_content()
+        link = "https://site.example/login?invite=" + BULK["code"]
+        assert "Dear A & B," in plain and "Dear A &amp; B," in rich
+        assert link in plain and f'href="{link}"' in rich and "Register for LitFetch" in rich
+        assert "each Monday" in plain and "14 days" in plain and len(plain.split()) < 100
+        second = msg2.get_body(("plain",)).get_content()
+        assert second.startswith("Hello,") and "1 day and" in second and other["code"] in second
+        assert BULK["code"] not in second and other["code"] not in plain
+        store = DynamoStore()
+        assert store.use_invite(BULK["code"], to[0])
+        assert not store.use_invite(BULK["code"], to[0])
+        assert call("POST", SEND_INVITE, BULK, claims=ADMIN)[0] == 409
+
+
+def test_bulk_retry_reuses_link(monkeypatch):
+    monkeypatch.setenv("LITFETCH_SITE_URL", "https://site.example")
+    with patch("digest.notify.mail.send", side_effect=[RuntimeError("offline"), None]) as send:
+        assert call("POST", SEND_INVITE, BULK, claims=ADMIN)[0] == 502
+        for change in ({"email": "other@example.org"}, {"days": 7}):
+            assert call("POST", SEND_INVITE, {**BULK, **change}, claims=ADMIN)[0] == 409
+        assert call("POST", SEND_INVITE, BULK, claims=ADMIN)[0] == 200
+        assert send.call_count == 2
+        assert len(DynamoStore().list_invites()) == 1

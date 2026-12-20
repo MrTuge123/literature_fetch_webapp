@@ -16,6 +16,7 @@ ever read or change that user's own items.
     GET    /me/graph?date=Y-M-D    how that digest's papers link to earlier ones (default: the latest)
     DELETE /me                     delete their account and everything stored for it
     GET    /admin/invites          list invite codes                       admins only
+    POST   /admin/invites/send     email one invitation {"name", "email", "days", "code"}
     POST   /admin/invites          make invite codes {"count", "days", "note"}
     POST   /invite-requests        ask for an invite {"name", "email", "note"}  no login; emails the bot
     GET    /admin/invite-requests  list requests, pending first             admins only
@@ -25,6 +26,7 @@ ever read or change that user's own items.
 Errors: {"error": "<code>", "message": "..."} with 400 / 401 / 403 / 404 / 405 / 429 / 500.
 """
 import base64
+import html
 import json
 import os
 import re
@@ -338,6 +340,67 @@ def _request_email(body):
     if len(email) > 254 or not EMAIL_RE.match(email):
         raise HttpError(400, "invalid", "enter a valid email address")
     return email
+
+
+def _invitation_message(name, link, days):
+    duration = "1 day" if days == 1 else f"{days} days"
+    paragraphs = [
+        f"Dear {name}," if name else "Hello,",
+        "Thank you for your interest in LitFetch!",
+        "LitFetch delivers a personalized weekly digest of newly published research papers "
+        "tailored to your scientific interests.",
+        "Please register using your personal invitation link below.",
+        None,  # registration button
+        "Once registered, describe your research interests in Settings and save your preferences "
+        "to start receiving your weekly digest each Monday.",
+        f"Your invitation link is valid for {duration} and can only be used once.",
+        "Best,\nThe LitFetch Team",
+    ]
+    msg = EmailMessage()
+    msg["Subject"] = "Your invitation to LitFetch"
+    msg.set_content("\n\n".join(p or f"Register for LitFetch: {link}" for p in paragraphs))
+    button = (f'<a href="{html.escape(link)}" style="display:inline-block;padding:12px 20px;'
+              'background:#4338ca;color:white;border-radius:6px;text-decoration:none;'
+              'font-weight:bold">Register for LitFetch</a>')
+    body = "".join("<p>" + (html.escape(p).replace("\n", "<br>") if p else button) + "</p>"
+                   for p in paragraphs)
+    msg.add_alternative(f'<div style="font:16px/1.5 Arial,sans-serif;color:#1f2937">{body}</div>',
+                        subtype="html")
+    return msg
+
+
+@route("POST", "/admin/invites/send", admin=True)
+def send_invite(user, event):
+    from digest.notify import mail
+
+    body = _body(event)
+    email = _request_email(body)
+    name, days, code = body.get("name", ""), body.get("days", 14), body.get("code")
+    local, domain = email.split("@")
+    if (local.startswith(".") or local.endswith(".") or ".." in local
+            or any(label.startswith("-") or label.endswith("-") or len(label) > 63 for label in domain.split("."))
+            or not re.fullmatch(r"[a-z0-9_%+.'-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}", email)):
+        raise HttpError(400, "invalid", "Enter a single email address.")
+    if not isinstance(name, str) or len(name) > 80 or not name.isprintable() or "@" in name:
+        raise HttpError(400, "invalid", "Enter a name of up to 80 characters.")
+    if type(days) is not int or not 1 <= days <= 60:
+        raise HttpError(400, "invalid", "Enter 1 to 60 days.")
+    if not isinstance(code, str) or not re.fullmatch("[A-F0-9]{16}", code):
+        raise HttpError(400, "invalid", "Invalid invitation code.")
+    if not _site():
+        raise HttpError(503, "configuration", "The signup site URL is missing.")
+    store, _, _ = _deps()
+    state = store.prepare_email_invite(code, email, days, user.email or user.id)
+    if state == "unavailable":
+        raise HttpError(409, "unavailable", "This link is no longer available.")
+    if state == "ready":
+        msg = _invitation_message(name.strip(), f"{_site()}/login?invite={code}", days)
+        try:
+            mail.send([email], msg)
+        except Exception as exc:
+            raise HttpError(502, "send_failed", "Email could not be sent.") from exc
+        store.mark_invite_emailed(code)
+    return {"emailed": True}
 
 
 @route("POST", "/invite-requests", login=False)

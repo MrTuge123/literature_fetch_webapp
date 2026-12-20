@@ -1,6 +1,7 @@
 // Invite codes (admins only; the API checks the token's cognito:groups too).
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, errorText, type ApproveResult, type Invite, type InviteRequest } from "../api";
+import BulkInvite from "./BulkInvite";
 import { Alert, Loading, Section } from "../components/ui";
 
 const signUpLink = (code: string) => `${window.location.origin}/login?invite=${code}`;
@@ -49,6 +50,8 @@ export default function Admin() {
       {error && <Alert>{error}</Alert>}
 
       <InviteRequests onApproved={load} />
+
+      <BulkInvite onComplete={load} />
 
       <Section title="New invite codes" hint="Each code allows one sign-up.">
         <form onSubmit={create} className="flex flex-wrap items-end gap-3">
