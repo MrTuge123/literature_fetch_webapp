@@ -58,7 +58,11 @@ One DynamoDB table, `LitFetch`, with keys `PK` and `SK`. Each user's items share
 | Ranked paper | `USER#<sub>` | `HIST#<paper id>` | merged paper record, summary, references and earliest delivery date (`posted_at`) | `history/` |
 | Digest usage | `USER#<sub>` | `DIGEST#<UTC timestamp>#<uuid>` | provider token counts, API attempts, duration, SQS message age, outcome, 90-day TTL | CloudWatch also logs each attempt |
 | Invite | `INVITE#<code>` | `META` | created\_by, used\_by, expires\_at | — |
+| Invite request | `INVREQ#<email>` | `META` | status, requested_at, ttl | — |
+| Admin directory | `ADMIN#INVITE` or `ADMIN#INVREQ` | SHA-256 of target PK | target PK, request ttl if applicable | — |
 
+- **Admin lists** use a directory query and batch reads of at most 20 original records per API page. The UI starts with `?page=start`, follows `next` until null, and loads requests before codes. Each new invite or request writes a pointer first. A missing target is ignored. Signup and approval still update the original items.
+- **First rollout** via `scripts/deploy.sh` or `scripts/deploy.sh LitFetchApi` runs a paced, resumable scan after CDK succeeds. It adds missing directory pointers without overwriting originals. The new UI shows a setup message until the completion marker is saved. If interrupted, rerun the deployment or, after the new API is live, run `python3.12 -m scripts.index_invites --profile litfetch` from the repo root. Later deploys check the marker and skip the scan. Use the updated CLI script to create codes.
 - **Webhook URLs never go in the table.** Store each one in Parameter Store at `/litfetch/webhooks/<sub>` as a SecureString. The table only records that one exists.
 - **Validation:** one Pydantic model, `Preferences`, is the single source of truth. The API, the digest Lambda, and a YAML import script all use it.
 - **Finding active users:** a Scan on `SK = PREFS` is fine at lab scale (under 100 users). Add an index later if needed.

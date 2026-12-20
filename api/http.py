@@ -295,10 +295,25 @@ def delete_me(user, event):
     return {"deleted_items": removed}
 
 
+def _admin_list(event, store, field, read_page, read_all):
+    params = event.get("queryStringParameters") or {}
+    if "page" not in params:  # support older clients during rollout
+        return {field: read_all()}
+    cursor = params["page"]
+    if cursor == "start":
+        cursor = None
+    if not cursor and not store.directory_ready():
+        raise HttpError(503, "indexing", "Invitation directory setup is incomplete. Retry after deployment finishes.")
+    if cursor and not re.fullmatch("[a-f0-9]{64}", cursor):
+        raise HttpError(400, "invalid", "Invalid page cursor.")
+    items, following = read_page(cursor)
+    return {field: items, "next": following}
+
+
 @route("GET", "/admin/invites", admin=True)
 def list_invites(user, event):
     store, _, _ = _deps()
-    return {"invites": store.list_invites()}
+    return _admin_list(event, store, "invites", store.invite_page, store.list_invites)
 
 
 @route("POST", "/admin/invites", admin=True)
@@ -442,7 +457,7 @@ def request_invite(user, event):
 @route("GET", "/admin/invite-requests", admin=True)
 def list_invite_requests(user, event):
     store, _, _ = _deps()
-    return {"requests": store.list_invite_requests()}
+    return _admin_list(event, store, "requests", store.request_page, store.list_invite_requests)
 
 
 @route("POST", "/admin/invite-requests/approve", admin=True)

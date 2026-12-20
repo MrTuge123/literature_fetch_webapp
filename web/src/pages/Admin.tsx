@@ -1,6 +1,7 @@
 // Invite codes (admins only; the API checks the token's cognito:groups too).
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api, errorText, type ApproveResult, type Invite, type InviteRequest } from "../api";
+import { loadAdminLists, type ListState } from "./adminLists";
 import BulkInvite from "./BulkInvite";
 import { Alert, Loading, Section } from "../components/ui";
 
@@ -13,7 +14,9 @@ function status(i: Invite) {
 }
 
 export default function Admin() {
-  const [invites, setInvites] = useState<Invite[] | null>(null);
+  const [invites, setInvites] = useState<ListState<Invite> | null>(null);
+  const [requests, setRequests] = useState<ListState<InviteRequest> | null>(null);
+  const [revision, setRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [count, setCount] = useState(1);
   const [days, setDays] = useState(14);
@@ -21,12 +24,17 @@ export default function Admin() {
   const [made, setMade] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(() => {
-    api<{ invites: Invite[] }>("GET", "/admin/invites")
-      .then((r) => setInvites([...r.invites].sort((a, b) => b.expires_at.localeCompare(a.expires_at))))
-      .catch((e) => setError(errorText(e)));
-  }, []);
-  useEffect(load, [load]);
+  function load() {
+    setInvites(null);
+    setRequests(null);
+    setRevision(n => n + 1);
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadAdminLists(controller.signal, setRequests, setInvites);
+    return () => controller.abort();
+  }, [revision]);
 
   async function create(e: FormEvent) {
     e.preventDefault();
@@ -49,7 +57,7 @@ export default function Admin() {
       <h1 className="text-2xl font-semibold">Admin</h1>
       {error && <Alert>{error}</Alert>}
 
-      <InviteRequests onApproved={load} />
+      <InviteRequests state={requests} load={load} />
 
       <BulkInvite onComplete={load} />
 
@@ -89,7 +97,9 @@ export default function Admin() {
       </Section>
 
       <Section title="All invite codes">
-        {!invites ? (
+        {invites && "error" in invites ? (
+          <ListError message={invites.error} retry={load} />
+        ) : !invites ? (
           <Loading />
         ) : (
           <div className="overflow-x-auto">
@@ -98,7 +108,7 @@ export default function Admin() {
                 <tr><th className="py-2 pr-4">Code</th><th className="pr-4">For</th><th className="pr-4">Expires</th><th>Status</th></tr>
               </thead>
               <tbody>
-                {invites.map((i) => (
+                {invites.rows.map((i) => (
                   <tr key={i.code} className="border-t border-slate-100">
                     <td className="py-2 pr-4 font-mono">{i.code}</td>
                     <td className="pr-4">{i.note}</td>
@@ -115,19 +125,23 @@ export default function Admin() {
   );
 }
 
+function ListError({ message, retry }: { message: string; retry: () => void }) {
+  return (
+    <Alert>
+      <div className="flex items-center justify-between gap-3" role="alert">
+        <span>Couldn’t load this list. {message}</span>
+        <button type="button" className="btn" onClick={retry}>Retry</button>
+      </div>
+    </Alert>
+  );
+}
+
 // People who asked for an invite on /request-invite. Approve makes a code and emails them the link.
-function InviteRequests({ onApproved }: { onApproved: () => void }) {
-  const [requests, setRequests] = useState<InviteRequest[] | null>(null);
+function InviteRequests({ state, load }: { state: ListState<InviteRequest> | null; load: () => void }) {
+  const requests = state && "rows" in state ? state.rows : null;
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ email: string; r: ApproveResult } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-
-  const load = useCallback(() => {
-    api<{ requests: InviteRequest[] }>("GET", "/admin/invite-requests")
-      .then((r) => setRequests(r.requests))
-      .catch((e) => setError(errorText(e)));
-  }, []);
-  useEffect(load, [load]);
 
   async function decide(email: string, approve: boolean) {
     setBusy(email);
@@ -137,7 +151,6 @@ function InviteRequests({ onApproved }: { onApproved: () => void }) {
       if (approve) {
         const r = await api<ApproveResult>("POST", "/admin/invite-requests/approve", { email, days: 14 });
         setResult({ email, r });
-        onApproved();
       } else {
         await api("POST", "/admin/invite-requests/reject", { email });
       }
@@ -161,7 +174,9 @@ function InviteRequests({ onApproved }: { onApproved: () => void }) {
             : `Approved, but the email failed (${result.r.email_error}). Send them this link yourself: ${result.r.link ?? result.r.code}`}
         </Alert>
       )}
-      {!requests ? (
+      {state && "error" in state ? (
+        <ListError message={state.error} retry={load} />
+      ) : !requests ? (
         <Loading />
       ) : !requests.length ? (
         <p className="text-sm text-slate-500">No requests yet. People can ask at /request-invite.</p>

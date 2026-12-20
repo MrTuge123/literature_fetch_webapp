@@ -146,3 +146,74 @@ def test_invite_requests_list_pending_first(ds):
     ds.decide_invite_request("a@umich.edu", "rejected", "tiger@umich.edu")
     assert [r["email"] for r in ds.list_invite_requests()] == ["b@umich.edu", "a@umich.edu"]
     assert ds.list_invites() == [] and ds.list_subscribers() == []            # separate from both
+
+
+def test_invitation_directory_backfills_once_without_changing_records(ds, monkeypatch):
+    from scripts.index_invites import backfill
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    code = {"PK": "INVITE#OLD", "SK": "META", "expires_at": "2099-01-01", "note": "old"}
+    req = {"PK": "INVREQ#a@example.org", "SK": "META", "email": "a@example.org",
+           "name": "A", "status": "pending", "ttl": 4000000000}
+    for row in [code, req] + [{"PK": "USER#lab", "SK": f"HIST#{n}"} for n in range(22)]:
+        ds.table.put_item(Item=row)
+    backfill(ds)
+    assert ds.table.get_item(Key={"PK": code["PK"], "SK": "META"})["Item"] == code
+    assert ds.table.get_item(Key={"PK": req["PK"], "SK": "META"})["Item"] == req
+    pointers = [row for row in items(ds.table) if "target" in row]
+    assert {row["target"] for row in pointers} == {code["PK"], req["PK"]}
+    assert next(row for row in pointers if row["target"] == req["PK"])["ttl"] == req["ttl"]
+    monkeypatch.setattr(ds.table, "scan", lambda **kw: pytest.fail("repeat scan"))
+    backfill(ds)
+    assert ds.use_invite("OLD", "a@example.org")
+    assert not ds.use_invite("OLD", "b@example.org")
+    assert ds.list_invites()[0]["used_by"] == "a@example.org"
+    assert ds.decide_invite_request(req["email"], "rejected", "admin")
+    assert ds.list_invite_requests()[0]["status"] == "rejected"
+
+
+def test_directory_handles_missing_targets_and_unprocessed_keys(ds, monkeypatch):
+    monkeypatch.setattr(ds.table, "scan", lambda **kw: pytest.fail("admin scan"))
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    ds.index_invite("INVITE#orphan")
+    codes = ds.create_invites(23)
+    assert ds.request_invite("a@example.org", "A")
+    assert len(ds.list_invite_requests()) == 1
+    calls = []
+    real = ds.db.batch_get_item
+
+    def partial(RequestItems):
+        calls.append(RequestItems)
+        if len(calls) == 1:
+            return {"Responses": {}, "UnprocessedKeys": RequestItems}
+        return real(RequestItems=RequestItems)
+
+    monkeypatch.setattr(ds.db, "batch_get_item", partial)
+    assert {i["code"] for i in ds.list_invites()} == set(codes)
+    assert len(calls) == 3 and calls[0] == calls[1]
+    assert all(len(c["LitFetch"]["Keys"]) <= 20 for c in calls)
+
+
+def test_directory_resume_after_interruption(ds, monkeypatch):
+    from scripts.index_invites import backfill
+    from digest.dynamo_store import DIRECTORY_MARKER
+
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    old = {"PK": "INVREQ#old@example.org", "SK": "META", "ttl": 4000000000}
+    ds.table.put_item(Item=old)
+    ds.index_invite(old["PK"], ttl=4100000000)
+    cursor = {"PK": "INVITE#A", "SK": "META"}
+    ds.table.put_item(Item={**DIRECTORY_MARKER, "cursor": cursor})
+    real_scan = ds.table.scan
+    seen = []
+
+    def scan(**kw):
+        seen.append(kw.get("ExclusiveStartKey"))
+        return real_scan(**kw)
+
+    monkeypatch.setattr(ds.table, "scan", scan)
+    assert not ds.directory_ready()
+    backfill(ds)
+    assert seen[0] == cursor and ds.directory_ready()
+    pointer, = ds.table.query(KeyConditionExpression="PK = :pk",
+                              ExpressionAttributeValues={":pk": "ADMIN#INVREQ"})["Items"]
+    assert pointer["ttl"] == 4100000000

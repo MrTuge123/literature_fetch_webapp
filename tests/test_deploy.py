@@ -47,4 +47,10 @@ def test_aws_success_continues_deployment(deploy, args):
     result, calls = deploy(*args)
     assert result.returncode == 0 and "private-identity" not in result.stdout + result.stderr
     assert calls == ["python -m pytest -q", "npm test --silent", "npm run build",
-                     f"cdk deploy {args[0] if args else '--all'} --profile litfetch"]
+                     f"cdk deploy {args[0] if args else '--all'} --profile litfetch",
+                     "python -m scripts.index_invites --profile litfetch"]
+
+
+def test_web_only_skips_directory(deploy):
+    result, calls = deploy("LitFetchWeb")
+    assert result.returncode == 0 and calls[-1] == "cdk deploy LitFetchWeb --profile litfetch"

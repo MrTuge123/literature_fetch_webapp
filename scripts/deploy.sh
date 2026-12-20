@@ -37,7 +37,20 @@ echo "== 2/3 website build"
 
 echo "== 3/3 deploy"
 [ $# -eq 0 ] && set -- --all
-cd infra
-# shellcheck disable=SC1091
-source .venv/bin/activate
-cdk deploy "$@" --profile "$profile"
+(
+  cd infra
+  # shellcheck disable=SC1091
+  source .venv/bin/activate
+  cdk deploy "$@" --profile "$profile"
+)
+
+# Use the same Python environment as pytest. Only backfill once the new API
+# is writing directory entries for every new invitation.
+for stack in "$@"; do
+  case "$stack" in
+    --all|LitFetchApi)
+      "${PYTHON:-python}" -m scripts.index_invites --profile "$profile"
+      break
+      ;;
+  esac
+done

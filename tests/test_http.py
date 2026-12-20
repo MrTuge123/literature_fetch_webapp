@@ -524,3 +524,20 @@ def test_approval_without_site_keeps_manual_code(sent, monkeypatch):
     status, body = call("POST", "/admin/invite-requests/approve", {"email": "ann@umich.edu"}, claims=ADMIN)
     assert status == 200 and body["emailed"] and body["link"] is None
     assert f"Invite code: {body['code']}" in sent[-1][2]
+
+
+def test_admin_pages_are_limited_and_admin_only():
+    from digest.dynamo_store import DIRECTORY_MARKER
+    store = DynamoStore()
+    codes = store.create_invites(21)
+    path = "/admin/invites"
+    assert call("GET", path, query={"page": ""})[0] == 403
+    assert call("GET", path, claims=ADMIN, query={"page": "bad"})[0] == 400
+    assert call("GET", path, claims=ADMIN, query={"page": "start"})[0] == 503
+    store.table.put_item(Item={**DIRECTORY_MARKER, "complete": True})
+    status, first = call("GET", path, claims=ADMIN, query={"page": "start"})
+    assert status == 200 and len(first["invites"]) == 20
+    assert len(first["next"]) == 64
+    status, last = call("GET", path, claims=ADMIN, query={"page": first["next"]})
+    assert status == 200 and last["next"] is None
+    assert {i["code"] for i in first["invites"] + last["invites"]} == set(codes)

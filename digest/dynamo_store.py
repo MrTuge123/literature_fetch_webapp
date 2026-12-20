@@ -8,6 +8,7 @@ Items (PK = USER#<subscriber id>):
     SK = HIST#<paper id>     {"record": <digest.history.record>}   id = the record's smallest ID
     SK = DIGEST#<time>#<id>  {"usage", "ttl"}   one measurement per digest attempt
     SK = QUOTA#<what>#<day>  {"count", "ttl"}   per-user daily limits (e.g. test messages)
+Admin directory (PK = ADMIN#INVITE or ADMIN#INVREQ, SK = hash of target PK): target, optional ttl
 Invites (PK = INVITE#<code>, SK = META): {"created_by", "note", "expires_at", "used_by", "used_at"}
 Invite requests (PK = INVREQ#<email>, SK = META): {"email", "name", "note", "status", "requested_at",
     "decided_by", "decided_at", "code", "ttl"}   status: pending | approved | rejected; gone after 180 days
@@ -33,6 +34,7 @@ from digest.prefs import Preferences
 
 DEFAULT_TABLE = "LitFetch"
 REGION = "us-east-2"
+DIRECTORY_MARKER = {"PK": "ADMIN#MIGRATIONS", "SK": "invite-directory-v1"}
 SEEN_TTL_DAYS = 400        # longer than any days_back (max 365), so an expired ID can't come back in a search
 DIGEST_USAGE_TTL_DAYS = 90
 # Provisioned capacity throttles bursts (e.g. the migration); back off and retry instead of failing.
@@ -73,7 +75,8 @@ class DynamoStore:
         boto3.Session(profile_name="litfetch") locally; the default (the Lambda's role) on AWS."""
         session = session or boto3.Session()
         name = table_name or os.getenv("LITFETCH_TABLE") or DEFAULT_TABLE
-        self.table = session.resource("dynamodb", region_name=region, config=RETRIES).Table(name)
+        self.db = session.resource("dynamodb", region_name=region, config=RETRIES)
+        self.table = self.db.Table(name)
         usage.count_boto_calls(self.table.meta.client, "dynamodb")
 
     def _query(self, sid, prefix):
@@ -265,6 +268,58 @@ class DynamoStore:
 
     # ---- invites ----
 
+    def directory_ready(self):
+        return self.table.get_item(Key=DIRECTORY_MARKER, ConsistentRead=True).get("Item", {}).get("complete", False)
+
+    def index_invite(self, target, ttl=None, *, backfill=False):
+        """Write the pointer before publishing a new record. Missing targets are harmless.
+        A hash keeps email addresses and live codes out of pagination URLs.
+        """
+        kind = target.split("#", 1)[0]
+        if kind not in ("INVITE", "INVREQ"):
+            raise ValueError("unexpected invitation key")
+        item = {"PK": f"ADMIN#{kind}", "SK": hashlib.sha256(target.encode()).hexdigest(), "target": target}
+        if ttl is not None:
+            item["ttl"] = ttl
+        if not backfill:
+            self.table.put_item(Item=item)
+            return
+        try:
+            self.table.put_item(Item=item, ConditionExpression="attribute_not_exists(PK)")
+        except ClientError as e:
+            if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+
+    def _admin_page(self, kind, cursor):
+        """Read only this page's targets, including the latest signup/approval state."""
+        pk = f"ADMIN#{kind}"
+        options = {"ExclusiveStartKey": {"PK": pk, "SK": cursor}} if cursor else {}
+        page = self.table.query(KeyConditionExpression=Key("PK").eq(pk), ConsistentRead=True,
+                                Limit=20, **options)
+        keys = [{"PK": row["target"], "SK": "META"} for row in page["Items"]
+                if row["target"].startswith(kind + "#")]
+        items = []
+        pending = {self.table.name: {"Keys": keys, "ConsistentRead": True}} if keys else {}
+        for attempt in range(6):
+            if not pending:
+                break
+            if attempt:
+                time.sleep(0.15 * 2 ** (attempt - 1))
+            result = self.db.batch_get_item(RequestItems=pending)
+            items.extend(result["Responses"].get(self.table.name, []))
+            pending = result.get("UnprocessedKeys")
+        if pending:
+            raise RuntimeError("DynamoDB did not return all invitation records")
+        return items, page.get("LastEvaluatedKey", {}).get("SK")
+
+    def _admin_items(self, kind):
+        cursor = None
+        while True:
+            items, cursor = self._admin_page(kind, cursor)
+            yield from items
+            if not cursor:
+                return
+
     def create_invites(self, count=1, days=14, created_by="admin", note=""):
         """New single-use invite codes, valid for `days` days."""
         expires = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=days)).isoformat(timespec="seconds")
@@ -272,6 +327,7 @@ class DynamoStore:
         with self.table.batch_writer() as b:
             for _ in range(count):
                 code = secrets.token_hex(4).upper()                       # e.g. 9F3A61C2
+                self.index_invite(f"INVITE#{code}")
                 codes.append(code)
                 b.put_item(Item={"PK": f"INVITE#{code}", "SK": "META", "created_by": created_by,
                                  "note": note, "expires_at": expires})
@@ -281,6 +337,7 @@ class DynamoStore:
         """Reserve a browser-generated code once, including across retries after a timeout."""
         key = {"PK": f"INVITE#{code}", "SK": "META"}
         now = dt.datetime.now(dt.timezone.utc)
+        self.index_invite(key["PK"])
         recipient = hashlib.sha256(email.encode()).hexdigest()
         expires = (now + dt.timedelta(days=days)).isoformat(timespec="seconds")
         try:
@@ -323,17 +380,13 @@ class DynamoStore:
             raise
         return True
 
+    def invite_page(self, cursor=None):
+        items, cursor = self._admin_page("INVITE", cursor)
+        return [_invite(i) for i in items], cursor
+
     def list_invites(self):
-        """Every invite (newest expiry first)."""
-        kw = {"FilterExpression": Attr("PK").begins_with("INVITE#")}
-        out = []
-        while True:
-            r = self.table.scan(**kw)
-            out += [{"code": i["PK"][len("INVITE#"):], **{k: i.get(k) for k in
-                     ("created_by", "note", "expires_at", "used_by", "used_at")}} for i in r["Items"]]
-            if "LastEvaluatedKey" not in r:
-                return sorted(out, key=lambda i: i["expires_at"] or "", reverse=True)
-            kw["ExclusiveStartKey"] = r["LastEvaluatedKey"]
+        return sorted((_invite(i) for i in self._admin_items("INVITE")),
+                      key=lambda i: i["expires_at"] or "", reverse=True)
 
     # ---- invite requests (people asking for a code on the website) ----
 
@@ -343,11 +396,13 @@ class DynamoStore:
         """Record that `email` asks for an invite. One pending request per address: returns False
         (and changes nothing) if one is already waiting. A decided request can be made again."""
         now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        ttl = int(time.time()) + self.REQUEST_DAYS * 86400
+        self.index_invite(f"INVREQ#{email}", ttl)
         try:
             self.table.put_item(
                 Item={"PK": f"INVREQ#{email}", "SK": "META", "email": email, "name": name, "note": note,
                       "status": "pending", "requested_at": now,
-                      "ttl": int(time.time()) + self.REQUEST_DAYS * 86400},
+                      "ttl": ttl},
                 ConditionExpression="attribute_not_exists(PK) OR #s <> :pending",
                 ExpressionAttributeNames={"#s": "status"}, ExpressionAttributeValues={":pending": "pending"})
         except ClientError as e:
@@ -380,18 +435,20 @@ class DynamoStore:
             raise
         return _request(r["Attributes"])
 
+    def request_page(self, cursor=None):
+        items, cursor = self._admin_page("INVREQ", cursor)
+        return [_request(i) for i in items], cursor
+
     def list_invite_requests(self):
         """Every request: pending ones first, then newest first."""
-        kw = {"FilterExpression": Attr("PK").begins_with("INVREQ#")}
-        out = []
-        while True:
-            r = self.table.scan(**kw)
-            out += [_request(i) for i in r["Items"]]
-            if "LastEvaluatedKey" not in r:
-                break
-            kw["ExclusiveStartKey"] = r["LastEvaluatedKey"]
+        out = [_request(i) for i in self._admin_items("INVREQ")]
         out.sort(key=lambda i: i["requested_at"] or "", reverse=True)
         return sorted(out, key=lambda i: i["status"] != "pending")
+
+
+def _invite(item):
+    return {"code": item["PK"][len("INVITE#"):], **{k: item.get(k) for k in
+            ("created_by", "note", "expires_at", "used_by", "used_at")}}
 
 
 def _request(item):
