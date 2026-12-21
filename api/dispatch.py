@@ -7,7 +7,7 @@ PREFS item and sends one message per user to the FIFO queue the worker reads:
     {"users": ["wang_lab"]}                     just these
     {"dry_run": true}                           pass a dry_run flag on to every job
 
-    {"scheduled_time": "<ISO timestamp>"}       only that Monday slot
+    {"scheduled_time": "<ISO timestamp>"}       open or resume the weekly backlog
 
 All messages share one message group, so the worker gets them one at a time (Groq's per-minute
 limit can't take several users at once). Scheduled sends also persist weekly receipts
@@ -48,12 +48,16 @@ def handler(event, context):
     event = event or {}
     scheduled = "scheduled_time" in event
     if scheduled:
-        week, hour = scheduling.scheduled_time(event["scheduled_time"])
+        week, tick, opening = scheduling.scheduled_time(event["scheduled_time"])
         store = DynamoStore()
-        dry = event.get("dry_run", os.getenv("LITFETCH_DRY_RUN_DEFAULT", "false") != "false")
-        phase = "preview" if dry else "queued"
-        users = [sid for sid in scheduling.scheduled_users(store, hour)
-                 if not store.weekly_marker(sid, week, phase)]
+        dry = bool(event.get("dry_run", os.getenv("LITFETCH_DRY_RUN_DEFAULT", "false") != "false"))
+        backlog = scheduling.Backlog(store, week, dry)
+        row = backlog.read()
+        if opening and not row:
+            row = backlog.open(scheduling.roster(store))
+        users = backlog.ready(row, tick)
+        if not users:
+            return {"queued": []}
     else:
         users = _users(event)
     today = dt.datetime.now(dt.timezone.utc).date().isoformat()
@@ -64,7 +68,7 @@ def handler(event, context):
     for user in users:
         job = {"user": user}
         if scheduled:
-            job.update(week=week, slot=hour)
+            job.update(week=week, tick=tick, dry_run=dry)
         if "dry_run" in event:
             job["dry_run"] = bool(event["dry_run"])
         jobs.append(job)
@@ -72,13 +76,13 @@ def handler(event, context):
     failed = []
     for i in range(0, len(jobs), BATCH):
         entries = [{"Id": str(n), "MessageBody": json.dumps(job), "MessageGroupId": GROUP,
-                    "MessageDeduplicationId": (f"{job['user']}-{week}-{phase}" if scheduled
+                    "MessageDeduplicationId": (f"{job['user']}-{week}-{tick}-{int(dry)}" if scheduled
                                                else f"{job['user']}-{today}")}
                    for n, job in enumerate(jobs[i:i + BATCH])]
         r = sqs.send_message_batch(QueueUrl=url, Entries=entries)
         if scheduled:
-            for sent in r["Successful"]:
-                store.weekly_marker(jobs[i + int(sent["Id"])]["user"], week, phase, save=True)
+            accepted = [jobs[i + int(sent["Id"])]["user"] for sent in r.get("Successful", [])]
+            backlog.mark(accepted, tick, "queued")
         failed += [jobs[i + int(f["Id"])]["user"] for f in r.get("Failed", [])]
     if failed:
         raise RuntimeError(f"could not queue: {', '.join(failed)}")

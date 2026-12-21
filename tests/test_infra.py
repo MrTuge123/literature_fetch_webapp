@@ -153,9 +153,10 @@ def test_dispatch_function_and_its_permissions(backend):
     assert "dynamodb:PutItem" in actions and "SCHEDULE#*" in actions and "ssm:" not in actions
 
 
-def test_schedule_is_monday_slots_new_york_and_off_by_default(backend):
+def test_schedule_is_hourly_new_york_and_off_by_default(backend):
     backend.has_resource_properties("AWS::Scheduler::Schedule", {
-        "Name": SCHEDULE_NAME, "ScheduleExpression": "cron(0 7,8,9,10,11,12 ? * MON *)",
+        "Name": SCHEDULE_NAME, "ScheduleExpression": "cron(0 * * * ? *)",
+        "Target": {"Input": '{"scheduled_time":"<aws.scheduler.scheduled-time>"}'},
         "ScheduleExpressionTimezone": "America/New_York", "State": "DISABLED"})
 
 
@@ -348,12 +349,3 @@ def test_smtp_email_needs_no_ses_permission():
     statements = policy_of(t, "WorkerServiceRole")["Properties"]["PolicyDocument"]["Statement"]
     assert not any("ses:SendEmail" in s["Action"] for s in statements)
     assert worker_env(t)["LITFETCH_EMAIL_VIA"] == "smtp"
-
-
-def test_monday_hours_can_extend_to_one_pm():
-    template = make_backend(digest_hours=list(range(7, 13)), overflow_hour=13)
-    template.has_resource_properties("AWS::Scheduler::Schedule", {
-        "ScheduleExpression": "cron(0 7,8,9,10,11,12,13 ? * MON *)",
-        "Target": {"Input": '{"scheduled_time":"<aws.scheduler.scheduled-time>"}'}})
-    with pytest.raises(ValueError, match="digestHours"):
-        make_backend(digest_hours=[8, 7])

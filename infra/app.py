@@ -46,8 +46,7 @@ tpm = app.node.try_get_context("groqTargetTPM")
 if type(tpm) is not int or not 2048 <= tpm <= 8000:
     raise SystemExit("groqTargetTPM must be an integer between 2048 and 8000")
 backend = BackendStack(app, "LitFetchBackend", env=env,
-                       digest_hours=app.node.try_get_context("digestHours"),
-                       overflow_hour=app.node.try_get_context("overflowHour"),
+                       start_hour=app.node.try_get_context("digestStartHour"),
                        schedule_enabled=flag("schedule", "off"),
                        dry_run_default=flag("dryRun", "on"),
                        email_via=email_via,

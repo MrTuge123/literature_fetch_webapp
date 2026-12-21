@@ -1,6 +1,6 @@
 """The backend stack: everything that runs the weekly digest.
 
-    litfetch-weekly        EventBridge Scheduler, Monday slots, New York time -> litfetch-dispatch.
+    litfetch-weekly        EventBridge Scheduler, hourly backlog check, New York time -> litfetch-dispatch.
                            On/off and dry run are set in infra/cdk.json (see docs/CUTOVER.md).
     litfetch-dispatch      Lambda: one job per subscriber -> litfetch-jobs.fifo.
     litfetch-jobs.fifo     SQS FIFO queue. One message group, so the worker gets one user at a time.
@@ -40,7 +40,7 @@ MAX_TRIES = 2                       # a job that fails twice goes to the failed-
 
 class BackendStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, *, code: lambda_.Code | None = None,
-                 digest_hours: list[int] | None = None, overflow_hour: int | None = None,
+                 start_hour: int = 7,
                  schedule_enabled: bool = False, dry_run_default: bool = True, email_via: str = "ses",
                  alert_email: str | None = None, **kwargs) -> None:
         """code: the Lambda zip (default: built by bundling.py; tests pass a stub).
@@ -51,16 +51,8 @@ class BackendStack(Stack):
         alert_email: who gets alarm emails (AWS sends a confirmation link first)."""
         super().__init__(scope, construct_id, **kwargs)
 
-        hours = [7, 8, 9, 10, 11, 12] if digest_hours is None else digest_hours
-        if (not hours or any(type(h) is not int or not 0 <= h <= 23 for h in hours)
-                or sorted(set(hours)) != hours):
-            raise ValueError("digestHours must be unique ascending hours from 0 to 23")
-        hour_list = ",".join(map(str, hours))
-        scheduled = hour_list
-        if overflow_hour is not None:
-            if type(overflow_hour) is not int or not hours[-1] < overflow_hour <= 23:
-                raise ValueError("overflowHour must follow the regular digest hours")
-            scheduled += f",{overflow_hour}"
+        if type(start_hour) is not int or not 0 <= start_hour <= 23:
+            raise ValueError("digestStartHour must be an integer from 0 to 23")
 
         if code is None:
             from litfetch_infra.bundling import worker_code
@@ -149,11 +141,9 @@ class BackendStack(Stack):
             timeout=Duration.minutes(10),  # paced discovery fallback until initial roster migration
             log_group=dispatch_logs,
             environment={"LITFETCH_TABLE": TABLE_NAME, "LITFETCH_QUEUE_URL": self.jobs.queue_url,
-                         "LITFETCH_DIGEST_HOURS": hour_list,
+                         "LITFETCH_START_HOUR": str(start_hour),
                          "LITFETCH_DRY_RUN_DEFAULT": "true" if dry_run_default else "false"},
         )
-        if overflow_hour is not None:
-            self.dispatch.add_environment("LITFETCH_OVERFLOW_HOUR", str(overflow_hour))
         table.grant_read_data(self.dispatch)             # list subscribers (PREFS items)
         self.dispatch.add_to_role_policy(iam.PolicyStatement(
             actions=["dynamodb:PutItem"], resources=[table.table_arn],
@@ -161,13 +151,13 @@ class BackendStack(Stack):
         ))
         self.jobs.grant_send_messages(self.dispatch)
 
-        # ---- Schedule: Monday slots, New York time (handles daylight saving) ----
+        # ---- Schedule: hourly backlog check, New York time (handles daylight saving) ----
         self.schedule = scheduler.Schedule(
             self, "Weekly",
             schedule_name=SCHEDULE_NAME,
             description="Literature Fetch: weekly digests",
             schedule=scheduler.ScheduleExpression.cron(
-                minute="0", hour=scheduled, week_day="MON", time_zone=TimeZone.AMERICA_NEW_YORK),
+                minute="0", hour="*", time_zone=TimeZone.AMERICA_NEW_YORK),
             target=scheduler_targets.LambdaInvoke(
                 self.dispatch, input=scheduler.ScheduleTargetInput.from_object(
                     {"scheduled_time": "<aws.scheduler.scheduled-time>"}),

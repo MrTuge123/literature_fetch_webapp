@@ -13,8 +13,7 @@
   "context": {
     "schedule": "on",
     "groqTargetTPM": 7000,
-    "digestHours": [7, 8, 9, 10, 11, 12],
-    "overflowHour": 13,
+    "digestStartHour": 7,
     "dryRun": "off",
     "email": "smtp"
   }
