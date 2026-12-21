@@ -48,10 +48,18 @@ def run_job(job, sent_timestamp=None):
     with usage.capture() as measurement:
         try:
             store, secrets = _deps()
+            # FIFO serializes scheduled jobs. Cover a redispatch after SQS accepted
+            # a send but dispatch died before writing its receipt.
+            week = job.get("week")
+            if week and not dry and store.weekly_marker(user, week, "finished"):
+                status = "duplicate"
+                return {"user": user, "dry_run": dry, "failed": []}
             prefs = store.load_preferences(user)
             if prefs is None:
                 raise LookupError(f"no settings (PREFS item) for user {user!r}")
             failed = run_subscriber(prefs, store, secrets, dry_run=dry)
+            if week and not dry:
+                store.weekly_marker(user, week, "finished", save=True)
             status = "delivery_failed" if failed else "completed"
             if failed:
                 print(f"Warning: {user}: posting failed for {', '.join(failed)}")

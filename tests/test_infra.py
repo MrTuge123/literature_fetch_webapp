@@ -150,12 +150,12 @@ def test_dispatch_function_and_its_permissions(backend):
     })
     actions = str(policy_of(backend, "DispatchServiceRole")["Properties"]["PolicyDocument"])
     assert "dynamodb:Scan" in actions and "sqs:SendMessage" in actions
-    assert "dynamodb:PutItem" not in actions and "ssm:" not in actions          # read-only, no secrets
+    assert "dynamodb:PutItem" in actions and "SCHEDULE#*" in actions and "ssm:" not in actions
 
 
-def test_schedule_is_mondays_7am_new_york_and_off_by_default(backend):
+def test_schedule_is_monday_slots_new_york_and_off_by_default(backend):
     backend.has_resource_properties("AWS::Scheduler::Schedule", {
-        "Name": SCHEDULE_NAME, "ScheduleExpression": "cron(0 7 ? * MON *)",
+        "Name": SCHEDULE_NAME, "ScheduleExpression": "cron(0 7,8,9,10,11,12 ? * MON *)",
         "ScheduleExpressionTimezone": "America/New_York", "State": "DISABLED"})
 
 

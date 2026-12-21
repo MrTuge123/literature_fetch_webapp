@@ -1,6 +1,6 @@
 """The backend stack: everything that runs the weekly digest.
 
-    litfetch-weekly        EventBridge Scheduler, Mondays 7:00 New York time -> litfetch-dispatch.
+    litfetch-weekly        EventBridge Scheduler, Monday slots, New York time -> litfetch-dispatch.
                            On/off and dry run are set in infra/cdk.json (see docs/CUTOVER.md).
     litfetch-dispatch      Lambda: one job per subscriber -> litfetch-jobs.fifo.
     litfetch-jobs.fifo     SQS FIFO queue. One message group, so the worker gets one user at a time.
@@ -40,6 +40,7 @@ MAX_TRIES = 2                       # a job that fails twice goes to the failed-
 
 class BackendStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, *, code: lambda_.Code | None = None,
+                 digest_hours: list[int] | None = None,
                  schedule_enabled: bool = False, dry_run_default: bool = True, email_via: str = "ses",
                  alert_email: str | None = None, **kwargs) -> None:
         """code: the Lambda zip (default: built by bundling.py; tests pass a stub).
@@ -49,6 +50,12 @@ class BackendStack(Stack):
         email_via: how digests are emailed, "ses" or "smtp" (litfetch_infra/ses.py).
         alert_email: who gets alarm emails (AWS sends a confirmation link first)."""
         super().__init__(scope, construct_id, **kwargs)
+
+        hours = [7, 8, 9, 10, 11, 12] if digest_hours is None else digest_hours
+        if (not hours or any(type(h) is not int or not 0 <= h <= 23 for h in hours)
+                or sorted(set(hours)) != hours):
+            raise ValueError("digestHours must be unique ascending hours from 0 to 23")
+        hour_list = ",".join(map(str, hours))
 
         if code is None:
             from litfetch_infra.bundling import worker_code
@@ -134,22 +141,28 @@ class BackendStack(Stack):
             handler="api.dispatch.handler",
             code=code,                                   # same zip as the worker, different entry point
             memory_size=256,
-            timeout=Duration.minutes(1),
+            timeout=Duration.minutes(5),
             log_group=dispatch_logs,
-            environment={"LITFETCH_TABLE": TABLE_NAME, "LITFETCH_QUEUE_URL": self.jobs.queue_url},
+            environment={"LITFETCH_TABLE": TABLE_NAME, "LITFETCH_QUEUE_URL": self.jobs.queue_url,
+                         "LITFETCH_DIGEST_HOURS": hour_list},
         )
         table.grant_read_data(self.dispatch)             # list subscribers (PREFS items)
+        self.dispatch.add_to_role_policy(iam.PolicyStatement(
+            actions=["dynamodb:PutItem"], resources=[table.table_arn],
+            conditions={"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["SCHEDULE#*"]}},
+        ))
         self.jobs.grant_send_messages(self.dispatch)
 
-        # ---- Schedule: Mondays 7:00 New York time (handles daylight saving) ----
+        # ---- Schedule: Monday slots, New York time (handles daylight saving) ----
         self.schedule = scheduler.Schedule(
             self, "Weekly",
             schedule_name=SCHEDULE_NAME,
             description="Literature Fetch: weekly digests",
             schedule=scheduler.ScheduleExpression.cron(
-                minute="0", hour="7", week_day="MON", time_zone=TimeZone.AMERICA_NEW_YORK),
+                minute="0", hour=hour_list, week_day="MON", time_zone=TimeZone.AMERICA_NEW_YORK),
             target=scheduler_targets.LambdaInvoke(
-                self.dispatch, input=scheduler.ScheduleTargetInput.from_object({}),
+                self.dispatch, input=scheduler.ScheduleTargetInput.from_object(
+                    {"scheduled_time": "<aws.scheduler.scheduled-time>"}),
                 retry_attempts=3, max_event_age=Duration.hours(1)),   # if Lambda can't be reached
             enabled=schedule_enabled,
         )

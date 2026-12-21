@@ -239,10 +239,44 @@ class DynamoStore:
                 return sorted(ids)
             kw["ExclusiveStartKey"] = r["LastEvaluatedKey"]
 
+    # ---- weekly schedule, separate from editable preferences ----
+
+    def active(self, sid):
+        item = self.table.get_item(Key={"PK": _pk(sid), "SK": "PREFS"}, ConsistentRead=True,
+                                   ProjectionExpression="PK, paused").get("Item")
+        return bool(item and not item.get("paused"))
+
+    def digest_slots(self):
+        args = {"KeyConditionExpression": Key("PK").eq("SCHEDULE#SLOTS"), "ConsistentRead": True}
+        slots = {}
+        while True:
+            page = self.table.query(**args)
+            slots.update({i["SK"]: int(i["hour"]) for i in page["Items"]})
+            if "LastEvaluatedKey" not in page:
+                return slots
+            args["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def assign_slot(self, sid, hour, previous=None):
+        key = {"PK": "SCHEDULE#SLOTS", "SK": sid}
+        condition = Attr("hour").not_exists() if previous is None else Attr("hour").eq(previous)
+        try:
+            self.table.put_item(Item={**key, "hour": hour}, ConditionExpression=condition)
+            return hour
+        except self.table.meta.client.exceptions.ConditionalCheckFailedException:
+            return int(self.table.get_item(Key=key, ConsistentRead=True)["Item"]["hour"])
+
+    def weekly_marker(self, sid, week, phase, *, save=False):
+        key = {"PK": f"SCHEDULE#{week}#{phase}", "SK": sid}
+        if save:
+            self.table.put_item(Item={**key, "ttl": int(time.time()) + 21 * 86400})
+        else:
+            return "Item" in self.table.get_item(Key=key, ConsistentRead=True)
+
     # ---- accounts (the website) ----
 
     def delete_user(self, sid):
         """Delete every item of this subscriber (settings, seen papers, history). Returns how many."""
+        self.table.delete_item(Key={"PK": "SCHEDULE#SLOTS", "SK": sid})
         keys = [{"PK": i["PK"], "SK": i["SK"]} for i in self._query(sid, "")]
         with self.table.batch_writer() as b:
             for k in keys:

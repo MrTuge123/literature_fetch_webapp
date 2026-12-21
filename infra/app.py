@@ -43,6 +43,7 @@ if not alert_email:
     raise SystemExit('Set the alarm email first: ~/.cdk.json {"context": {"alertEmail": "you@umich.edu"}} '
                      '(or LITFETCH_ALERT_EMAIL=...); use "none" for no alarm emails.')
 BackendStack(app, "LitFetchBackend", env=env,
+             digest_hours=app.node.try_get_context("digestHours"),
              schedule_enabled=flag("schedule", "off"),
              dry_run_default=flag("dryRun", "on"),
              email_via=email_via,

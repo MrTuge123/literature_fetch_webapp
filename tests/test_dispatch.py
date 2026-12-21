@@ -100,3 +100,18 @@ def test_dispatch_to_worker_round_trip(queue, monkeypatch):
     finally:
         env.use(previous)
     assert runs == [("a_lab", True), ("b_lab", True)]             # in order, dry runs until M9
+
+
+@pytest.mark.parametrize("date,utc", [("2026-12-21", 12), ("2026-07-06", 11)])
+def test_scheduled_slots_and_durable_retry(queue, date, utc):
+    sqs, url = queue
+    ds = DynamoStore()
+    ids = [f"lab{i}" for i in range(6)]
+    add_users(*ids)
+    for i, sid in enumerate(ids):
+        ds.assign_slot(sid, 7 + i)
+    for i, sid in enumerate(ids):
+        event = {"scheduled_time": f"{date}T{utc+i}:00:00Z"}
+        assert dispatch.handler(event, None)["queued"] == [sid]
+        assert received(sqs, url)[0][0] == {"user": sid, "week": date, "slot": 7+i}
+        assert dispatch.handler(event, None)["queued"] == []
