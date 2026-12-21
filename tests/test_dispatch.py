@@ -149,3 +149,19 @@ def test_partial_send_retry_only_requeues_failed_user(queue, monkeypatch):
     monkeypatch.setattr(sqs, "send_message_batch", actual_send)
     assert dispatch.handler(event, None)["queued"] == ["b"]
     assert [body["user"] for body, group in received(sqs, url)] == ["a", "b"]
+
+
+def test_priority_then_shortest_digest_including_resumes(queue):
+    from datetime import datetime, timezone
+    from digest.scheduling import ordered_roster
+    ds = DynamoStore()
+    add_users("big", "small", "new", "lab", "owner", "paused")
+    ds.set_priority(["lab", "paused", "owner"])
+    ds.set_paused("paused")
+    for sid, tokens, status in [("big", 23000, "deferred"), ("big", 4000, "completed"),
+                                ("small", 9000, "completed")]:
+        ds.save_digest_usage(sid, {"started_at": datetime.now(timezone.utc).isoformat(),
+                                   "week": "sample", "status": status,
+                                   "input_tokens": tokens, "output_tokens": 0})
+    assert ds.peak_digest_tokens("big") == 27000
+    assert ordered_roster(ds) == ["lab", "owner", "small", "new", "big"]

@@ -79,3 +79,12 @@ def roster(store):
     if store.roster_ready():
         return [sid for sid in store.roster() if store.active(sid)]
     return store.list_subscribers(paced=True)
+
+
+def ordered_roster(store, priority=None):
+    """Freeze the order at opening. Ties are deterministic across retries."""
+    priority = store.priority() if priority is None else priority
+    users = set(roster(store))
+    first = [sid for sid in priority if sid in users]
+    rest = users.difference(first)
+    return first + sorted(rest, key=lambda sid: (store.peak_digest_tokens(sid) or 25_000, sid))

@@ -54,7 +54,7 @@ def handler(event, context):
         backlog = scheduling.Backlog(store, week, dry)
         row = backlog.read()
         if opening and not row:
-            row = backlog.open(scheduling.roster(store))
+            row = backlog.open(scheduling.ordered_roster(store))
         users = backlog.ready(row, tick)
         if not users:
             return {"queued": []}

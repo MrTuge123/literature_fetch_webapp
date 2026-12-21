@@ -265,12 +265,27 @@ class DynamoStore:
                 self.index_subscriber(sid)
             self.table.put_item(Item=ROSTER_MARKER)
 
+    def priority(self):
+        key = {"PK": "SCHEDULE#META", "SK": "priority"}
+        return self.table.get_item(Key=key, ConsistentRead=True).get("Item", {}).get("users", [])
+
+    def set_priority(self, users):
+        self.table.put_item(Item={"PK": "SCHEDULE#META", "SK": "priority", "users": users})
+
     def peak_digest_tokens(self, sid):
+        # A resumed digest can span many attempts. Count them together.
         cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=30)
-        reports = (item["usage"] for item in self._query(sid, "DIGEST#"))
-        return max((int(r["input_tokens"] + r["output_tokens"]) for r in reports
-                    if r["status"] == "completed" and not r.get("dry_run")
-                    and dt.datetime.fromisoformat(r["started_at"]) >= cutoff), default=0)
+        totals = {}
+        completed = set()
+        for item in self._query(sid, "DIGEST#"):
+            r = item["usage"]
+            if r.get("dry_run") or dt.datetime.fromisoformat(r["started_at"]) < cutoff:
+                continue
+            group = r.get("week") or item["SK"]
+            totals[group] = totals.get(group, 0) + int(r["input_tokens"] + r["output_tokens"])
+            if r["status"] == "completed":
+                completed.add(group)
+        return max((totals[key] for key in completed), default=0)
 
     def active(self, sid):
         item = self.table.get_item(Key={"PK": _pk(sid), "SK": "PREFS"}, ConsistentRead=True,
