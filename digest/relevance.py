@@ -56,7 +56,8 @@ def score_all(papers, sub, store=None):
     thinking = bool(sub["ranking"].get("relevance_thinking", False))
     tag = stamp(readers, model, thinking)
     for p in papers:
-        p["relevance"] = _cache.get((_paper.key(p), tag))
+        if p.get("relevance_for") != tag or p.get("relevance") is None:
+            p["relevance"] = _cache.get((_paper.key(p), tag))
     if not readers:
         print("  No topic:/query:/interest: to judge relevance against; skipped.")
         return
@@ -115,3 +116,4 @@ def _score_batch(batch, readers, model, thinking, tag):
         except (TypeError, ValueError):
             continue                                # left unscored
         p["relevance"] = _cache[(_paper.key(p), tag)] = round(min(max(v, 0), 10))
+        p["relevance_for"] = tag  # a later batch can pause before score_all returns

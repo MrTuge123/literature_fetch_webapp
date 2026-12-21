@@ -118,6 +118,8 @@ def summarize_all(papers, model, sub=None, pool=None):
     for p in papers:
         if not p["abstract"]:
             p["summary"] = NO_ABSTRACT
+        elif _usable(p.get("summary")):
+            continue  # completed before an hourly pause
         elif _key(p, model, sub) in _cache:
             p["summary"] = _cache[_key(p, model, sub)]
         else:
@@ -216,6 +218,8 @@ def translate_all(papers, overview_text, model, sub=None):
     or Kimi fails (that part then goes out in English only)."""
     todo = {}
     for i, p in enumerate(papers, 1):
+        if p.get("summary_zh"):
+            continue
         p["summary_zh"] = None
         if not _usable(p.get("summary")):
             continue

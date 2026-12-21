@@ -18,6 +18,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from digest import env, rate_limiter, usage
 from digest.pipeline import run_subscriber
+from digest.checkpoint import Checkpoint
 
 _store = _secrets = None          # created on the first job, then reused while the Lambda is warm
 
@@ -58,8 +59,16 @@ def run_job(job, sent_timestamp=None, context=None):
             prefs = store.load_preferences(user)
             if prefs is None:
                 raise LookupError(f"no settings (PREFS item) for user {user!r}")
-            with rate_limiter.shared(store.table, remaining):
-                failed = run_subscriber(prefs, store, secrets, dry_run=dry)
+            checkpoint = Checkpoint(store.table, prefs, week, dry) if "tick" in job else None
+            progress = checkpoint.load() if checkpoint else None
+            with rate_limiter.shared(store.table, remaining, margin_ms=60_000 if checkpoint else 20_000):
+                try:
+                    kwargs = {"progress": progress} if checkpoint else {}
+                    failed = run_subscriber(prefs, store, secrets, dry_run=dry, **kwargs)
+                except rate_limiter.Deferred:
+                    if checkpoint:
+                        checkpoint.save(progress)
+                    raise
             if week and not dry:
                 try:
                     store.weekly_marker(user, week, "finished", save=True)
@@ -74,6 +83,8 @@ def run_job(job, sent_timestamp=None, context=None):
             raise
         finally:
             report = {**measurement.snapshot(sent_timestamp), "status": status, "dry_run": dry}
+            report["week"] = job.get("week")
+            report["tick"] = job.get("tick")
             report["slot"] = job.get("slot")
             report["remaining_ms"] = remaining() if remaining else None
             if prefs is not None:

@@ -22,7 +22,7 @@ def _notify_no_papers(sub, report, dry_run):
     return failed
 
 
-def run_subscriber(prefs, store, secrets=None, dry_run=False):
+def run_subscriber(prefs, store, secrets=None, dry_run=False, progress=None):
     """The whole digest for one subscriber. Returns the chats that failed (empty if none).
     prefs: a Preferences (or the plain settings dict). secrets: where API keys and webhook URLs
     come from (default: whatever digest.env already uses). dry_run prints instead of posting/saving."""
@@ -33,17 +33,33 @@ def run_subscriber(prefs, store, secrets=None, dry_run=False):
 
     print(f"\n========== {sub['name']} ({sid}) ==========")
     seen = store.load_seen(sid)
-    papers, report = sources.search_all(sub)
-    print("Found:", sources.describe(report))
-    papers = [p for p in papers if not paper.ids(p) & seen]      # any shared ID = already sent
+    state = progress if progress is not None else {}
+    if "papers" in state:
+        report = {k: v if v is not None else RuntimeError("source failed")
+                  for k, v in state["report"].items()}
+        papers = [p for p in state["papers"] if not paper.ids(p) & seen]
+        if len(papers) != len(state["papers"]):
+            state.pop("overview", None)
+        print(f"Resuming {len(papers)} candidates from checkpoint.")
+    else:
+        papers, report = sources.search_all(sub)
+        print("Found:", sources.describe(report))
+        papers = [p for p in papers if not paper.ids(p) & seen]
+        if papers:
+            print(f"{len(papers)} new candidates. Looking up authors/journals in OpenAlex...")
+            try:
+                openalex.enrich(papers)
+            except requests.RequestException as e:
+                print(f"Warning: OpenAlex lookup failed ({e}); ranking without it.")
+        if progress is not None:
+            for p in papers:
+                p.pop("oa_work", None)
+            state["report"] = {k: v if isinstance(v, int) else None for k, v in report.items()}
     if not papers:
         print("No new papers found.")
         return _notify_no_papers(sub, report, dry_run)
-    print(f"{len(papers)} new candidates. Looking up authors/journals in OpenAlex...")
-    try:
-        openalex.enrich(papers)
-    except requests.RequestException as e:
-        print(f"Warning: OpenAlex lookup failed ({e}); ranking without it.")
+    # The stages below mutate these same records, including partial batches.
+    state["papers"] = papers
     if relevance.wanted(sub["ranking"]):
         print(f"Scoring relevance with {llm.name()}...")
         relevance.score_all(papers, sub, store)
@@ -58,7 +74,9 @@ def run_subscriber(prefs, store, secrets=None, dry_run=False):
         return _notify_no_papers(sub, report, dry_run)
 
     print(f"Summarizing {len(top)} papers and writing the overview...")       # once, shared by every chat
-    overview = summarizer.summarize_all(top, sub["model"], sub, pool=papers)   # None for one paper, or if Kimi fails
+    if "overview" not in state:
+        state["overview"] = summarizer.summarize_all(top, sub["model"], sub, pool=papers)
+    overview = state["overview"]
     overview_zh = None
     if notify.wants_chinese(sub):           # some chat has chinese_summary: true (not saved to history/)
         print("Translating into Chinese...")
