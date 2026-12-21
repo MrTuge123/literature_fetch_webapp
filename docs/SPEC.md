@@ -262,11 +262,11 @@ Built with React Hook Form + Zod for client-side checks; the server re-checks wi
 
 The weekly run becomes one small job per user, because a Lambda stops after 15 minutes and today's run takes up to 45.
 
-1. **Schedule** — One EventBridge schedule fires hourly on Mondays from 7 AM through noon in `America/New_York`. A 1 PM overflow check handles extra subscribers when projected headroom is low. Configure `digestHours`, `overflowHour` and `groqTargetTPM` in `infra/cdk.json`.
-2. **Dispatch** — The first slot assigns active newcomers by recent token demand. Each invocation queues only its slot. Scheduled messages include `user`, `week` (local Monday date) and `slot`. The existing table holds assignments and weekly receipts.
-3. **Queue** — `litfetch-jobs.fifo` uses one message group, a 90-minute visibility timeout and a failed queue after two receives.
-4. **Worker** — Batch size one, 15-minute timeout. Groq calls share a rolling 7,000-token target with topic previews. Daily quota errors defer to SQS. The worker reports partial usage on handled deferrals.
-5. **Delivery** — The worker sends via Slack and/or email and updates seen and history records. See [rollout and capacity planning](../infra/README.md#monday-scheduling-and-groq-pacing).
+1. **Schedule** — EventBridge checks hourly. Monday 7 AM in `America/New_York` opens the week. Configure `digestStartHour` and `groqTargetTPM` in `infra/cdk.json`.
+2. **Dispatch** — Queue all active subscribers immediately, priority IDs first, then shortest estimated workloads. Hourly checks enqueue only unfinished work eligible for resumption. Scheduled messages include `user`, `week`, `tick` and `dry_run`.
+3. **Queue** — `litfetch-jobs.fifo` uses one message group, 90-minute visibility and a failed queue after two receives for genuine failures.
+4. **Worker** — Batch size one, 15-minute timeout. Workers and topic previews share a rolling 7,000-token target. A daily quota pause saves progress and acknowledges the message. Resume from the checkpoint on the next hourly pass.
+5. **Delivery** — Slack and/or email, with seen and history updates. See [weekly recovery and rollout](../infra/README.md#monday-backlog-and-groq-pacing).
 
 **Code changes in `digest/`**
 

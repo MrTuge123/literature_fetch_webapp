@@ -208,3 +208,88 @@ def test_pause_drain_and_hourly_resume_in_order(queue, monkeypatch):
     assert attempts == ["b", "a", "a", "c"]
     assert tick(14) == []
     assert dispatch.handler({"scheduled_time": "2026-12-22T06:00:00Z"}, None)["queued"] == []
+
+
+def test_multiple_hourly_topups_finish_each_digest_once(queue, monkeypatch):
+    """A single digest can cost more than any one hourly refill."""
+    from datetime import datetime, timedelta, timezone
+    from api import worker
+    from digest import env, rate_limiter
+    sqs, url = queue
+    ds = DynamoStore()
+    add_users("first", "second", "last")
+    ds.set_priority(["first", "second"])
+    monkeypatch.setattr(worker, "_deps", lambda: (ds, env.EnvSecrets()))
+    target = {"first": 2500, "second": 21000, "last": 3000}
+    completed, charged = [], []
+    credit = 5000
+
+    def pipeline(prefs, store, secrets, dry_run, progress):
+        nonlocal credit
+        remaining = target[prefs.id] - progress.get("used", 0)
+        spent = min(credit, remaining)
+        credit -= spent
+        charged.append(spent)
+        if spent < remaining:
+            progress.update(papers=[{"title": "snapshot"}], used=target[prefs.id]-remaining+spent)
+            raise rate_limiter.QuotaPause("TPD")
+        completed.append(prefs.id)
+        return []
+
+    monkeypatch.setattr(worker, "run_subscriber", pipeline)
+    monday = datetime(2026, 12, 21, 12, tzinfo=timezone.utc)
+    counts = []
+    for hour in range(5):
+        if hour:
+            credit += 8333
+        event = {"scheduled_time": (monday+timedelta(hours=hour)).isoformat()}
+        counts.append(len(dispatch.handler(event, None)["queued"]))
+        for body, _ in received(sqs, url):
+            result = worker.handler({"Records": [{"messageId": "m", "body": json.dumps(body)}]}, None)
+            assert result == {"batchItemFailures": []}
+    assert counts == [3, 2, 2, 2, 0]
+    assert sum(charged) == sum(target.values())
+    assert completed == ["first", "second", "last"]
+
+
+def test_week_rollover_and_overnight_retry(queue):
+    from digest.scheduling import Backlog, scheduled_time
+    ds = DynamoStore()
+    week, tick, opening = scheduled_time("2026-12-21T12:00:00Z")
+    assert opening and week == "2026-12-21"
+    backlog = Backlog(ds, week, False)
+    backlog.open(["a", "b"])
+    backlog.mark(["a"], tick, "waiting", pause=True)
+    backlog.mark(["a", "b"], tick, "queued")  # receipt arrives after worker pause
+    assert backlog.ready(backlog.read(), tick) == []
+    for stamp in ["2026-12-22T06:00:00Z", "2026-12-28T11:00:00Z"]:
+        same, later, opening = scheduled_time(stamp)
+        assert same == week and not opening
+        assert backlog.ready(backlog.read(), later) == ["a"]
+    new, _, opening = scheduled_time("2026-12-28T12:00:00Z")
+    assert opening and new == "2026-12-28"
+    assert Backlog(ds, new, False).read() is None
+    assert Backlog(ds, week, True).read() is None
+
+
+def test_failed_checkpoint_does_not_acknowledge_sqs(queue, monkeypatch):
+    from api import worker
+    from digest import env, rate_limiter
+    sqs, url = queue
+    ds = DynamoStore()
+    add_users("lab")
+    monkeypatch.setattr(worker, "_deps", lambda: (ds, env.EnvSecrets()))
+
+    def pause(*args, **kwargs):
+        raise rate_limiter.QuotaPause("TPD")
+
+    def unavailable(*args):
+        raise RuntimeError("DynamoDB unavailable")
+
+    monkeypatch.setattr(worker, "run_subscriber", pause)
+    monkeypatch.setattr(worker.Checkpoint, "save", unavailable)
+    dispatch.handler({"scheduled_time": "2026-12-21T12:00:00Z"}, None)
+    body, _ = received(sqs, url)[0]
+    event = {"Records": [{"messageId": "m", "body": json.dumps(body)}]}
+    assert worker.handler(event, None) == {"batchItemFailures": [{"itemIdentifier": "m"}]}
+    assert dispatch.handler({"scheduled_time": "2026-12-21T13:00:00Z"}, None)["queued"] == []

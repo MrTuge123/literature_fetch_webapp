@@ -6,7 +6,7 @@
 
 dry_run defaults to true until the M9 cut-over, because the old slack_post repo still sends the
 real digest; set the function's LITFETCH_DRY_RUN_DEFAULT=false then. A dry run prints the
-messages to the logs (CloudWatch) and saves nothing.
+messages to the logs without saving paper history. Scheduled previews keep temporary progress.
 
 Settings come from the subscriber's PREFS item, seen papers and history from DynamoDB, API keys
 and webhook URLs from Parameter Store (/litfetch/<NAME>)."""
@@ -105,7 +105,8 @@ def run_job(job, sent_timestamp=None, context=None):
             report = {**measurement.snapshot(sent_timestamp), "status": status, "dry_run": dry}
             report["week"] = job.get("week")
             report["tick"] = job.get("tick")
-            report["slot"] = job.get("slot")
+            if "slot" in job:  # older messages still in flight
+                report["slot"] = job["slot"]
             report["remaining_ms"] = remaining() if remaining else None
             if prefs is not None:
                 report["model"] = prefs.model
