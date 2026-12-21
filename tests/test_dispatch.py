@@ -115,3 +115,22 @@ def test_scheduled_slots_and_durable_retry(queue, date, utc):
         assert dispatch.handler(event, None)["queued"] == [sid]
         assert received(sqs, url)[0][0] == {"user": sid, "week": date, "slot": 7+i}
         assert dispatch.handler(event, None)["queued"] == []
+
+
+def test_balance_preview_stability_pause_and_signup(queue, monkeypatch):
+    from digest import scheduling
+    ds = DynamoStore()
+    add_users("a", "b", "c", "d")
+    ds.set_paused("d")
+    monkeypatch.setattr(ds, "peak_digest_tokens", lambda sid: {"a": 60000, "b": 15000}.get(sid))
+    result, loads = scheduling.plan(ds, (7, 8), initial={"b": 8})
+    assert result == {"a": 7, "b": 8, "c": 8}
+    assert loads == {7: 60000, 8: 40000}
+    assert ds.digest_slots() == {}
+    scheduling.plan(ds, (7, 8), initial={"b": 8}, apply=True)
+    ds.set_paused("d", False)
+    assert scheduling.plan(ds, (7, 8), apply=True)[0] == result | {"d": 8}
+    ds.set_paused("b")
+    assert scheduling.scheduled_users(ds, 8) == ["c", "d"]
+    ds.delete_user("d")
+    assert "d" not in ds.digest_slots()

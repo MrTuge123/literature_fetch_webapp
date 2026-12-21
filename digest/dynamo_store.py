@@ -241,6 +241,13 @@ class DynamoStore:
 
     # ---- weekly schedule, separate from editable preferences ----
 
+    def peak_digest_tokens(self, sid):
+        cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=30)
+        reports = (item["usage"] for item in self._query(sid, "DIGEST#"))
+        return max((int(r["input_tokens"] + r["output_tokens"]) for r in reports
+                    if r["status"] == "completed" and not r.get("dry_run")
+                    and dt.datetime.fromisoformat(r["started_at"]) >= cutoff), default=0)
+
     def active(self, sid):
         item = self.table.get_item(Key={"PK": _pk(sid), "SK": "PREFS"}, ConsistentRead=True,
                                    ProjectionExpression="PK, paused").get("Item")
