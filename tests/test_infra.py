@@ -348,3 +348,12 @@ def test_smtp_email_needs_no_ses_permission():
     statements = policy_of(t, "WorkerServiceRole")["Properties"]["PolicyDocument"]["Statement"]
     assert not any("ses:SendEmail" in s["Action"] for s in statements)
     assert worker_env(t)["LITFETCH_EMAIL_VIA"] == "smtp"
+
+
+def test_monday_hours_can_extend_to_one_pm():
+    template = make_backend(digest_hours=list(range(7, 13)), overflow_hour=13)
+    template.has_resource_properties("AWS::Scheduler::Schedule", {
+        "ScheduleExpression": "cron(0 7,8,9,10,11,12,13 ? * MON *)",
+        "Target": {"Input": '{"scheduled_time":"<aws.scheduler.scheduled-time>"}'}})
+    with pytest.raises(ValueError, match="digestHours"):
+        make_backend(digest_hours=[8, 7])

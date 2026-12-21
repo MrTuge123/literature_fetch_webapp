@@ -77,6 +77,7 @@ def record_llm_response(tokens):
     details = getattr(tokens, "prompt_tokens_details", None)
     usage.cached_input_tokens += getattr(details, "cached_tokens", None) or 0
 
+
 def record_groq(*, wait_ms=0, rate_limits=0):
     usage = _active.get()
     if usage is not None:

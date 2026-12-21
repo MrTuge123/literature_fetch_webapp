@@ -262,11 +262,11 @@ Built with React Hook Form + Zod for client-side checks; the server re-checks wi
 
 The weekly run becomes one small job per user, because a Lambda stops after 15 minutes and today's run takes up to 45.
 
-1. **Schedule:** EventBridge Scheduler fires Mondays 7:00 `America/New_York`, same as today.
-2. **Dispatch Lambda:** reads every active user's `PREFS` and puts one SQS message per user: `{"user": "<sub>", "run_date": "YYYY-MM-DD"}`.
-3. **Queue:** SQS `digest-jobs`, visibility timeout 16 min, dead-letter queue after 3 failed tries.
-4. **Worker Lambda:** batch size 1, timeout 15 min, **reserved concurrency 1** so only one user runs at a time and Kimi's \~3 calls per minute is respected. It loads preferences, runs the existing `digest/` logic, writes `SEEN#` and `DIGEST#` items, then delivers.
-5. **Delivery:** Slack via the webhook in Parameter Store; email via SES.
+1. **Schedule** — One EventBridge schedule fires hourly on Mondays from 7 AM through noon in `America/New_York`. A 1 PM overflow check handles extra subscribers when projected headroom is low. Configure `digestHours`, `overflowHour` and `groqTargetTPM` in `infra/cdk.json`.
+2. **Dispatch** — The first slot assigns active newcomers by recent token demand. Each invocation queues only its slot. Scheduled messages include `user`, `week` (local Monday date) and `slot`. The existing table holds assignments and weekly receipts.
+3. **Queue** — `litfetch-jobs.fifo` uses one message group, a 90-minute visibility timeout and a failed queue after two receives.
+4. **Worker** — Batch size one, 15-minute timeout. Groq calls share a rolling 7,000-token target with topic previews. Daily quota errors defer to SQS. The worker reports partial usage on handled deferrals.
+5. **Delivery** — The worker sends via Slack and/or email and updates seen and history records. See [rollout and capacity planning](../infra/README.md#monday-scheduling-and-groq-pacing).
 
 **Code changes in `digest/`**
 

@@ -46,12 +46,13 @@ tpm = app.node.try_get_context("groqTargetTPM")
 if type(tpm) is not int or not 2048 <= tpm <= 8000:
     raise SystemExit("groqTargetTPM must be an integer between 2048 and 8000")
 backend = BackendStack(app, "LitFetchBackend", env=env,
-             digest_hours=app.node.try_get_context("digestHours"),
-             schedule_enabled=flag("schedule", "off"),
-             dry_run_default=flag("dryRun", "on"),
-             email_via=email_via,
-             alert_email=None if alert_email == "none" else alert_email,
-             description="Literature Fetch: weekly schedule, dispatch, jobs queue, worker, alerts")
+                       digest_hours=app.node.try_get_context("digestHours"),
+                       overflow_hour=app.node.try_get_context("overflowHour"),
+                       schedule_enabled=flag("schedule", "off"),
+                       dry_run_default=flag("dryRun", "on"),
+                       email_via=email_via,
+                       alert_email=None if alert_email == "none" else alert_email,
+                       description="Literature Fetch: weekly schedule, dispatch, jobs queue, worker, alerts")
 
 # Build the site first (cd web && npm run build): this copies web/dist to S3 behind CloudFront.
 web = WebStack(app, "LitFetchWeb", env=env,

@@ -126,7 +126,7 @@ def test_balance_preview_stability_pause_and_signup(queue, monkeypatch):
     result, loads = scheduling.plan(ds, (7, 8), initial={"b": 8})
     assert result == {"a": 7, "b": 8, "c": 8}
     assert loads == {7: 60000, 8: 40000}
-    assert ds.digest_slots() == {}
+    assert ds.digest_slots() == dict.fromkeys("abcd")
     scheduling.plan(ds, (7, 8), initial={"b": 8}, apply=True)
     ds.set_paused("d", False)
     assert scheduling.plan(ds, (7, 8), apply=True)[0] == result | {"d": 8}
@@ -134,3 +134,64 @@ def test_balance_preview_stability_pause_and_signup(queue, monkeypatch):
     assert scheduling.scheduled_users(ds, 8) == ["c", "d"]
     ds.delete_user("d")
     assert "d" not in ds.digest_slots()
+
+
+def test_migration_preserves_paused_and_future_signups_without_scan(queue, monkeypatch):
+    from digest import scheduling
+    ds = DynamoStore()
+    add_users("a", "b")
+    ds.set_paused("b")
+    for sid in ("a", "b"):  # legacy preferences predate roster pointers
+        ds.table.delete_item(Key={"PK": "SCHEDULE#SLOTS", "SK": sid})
+    ds.backfill_roster()
+    monkeypatch.setattr(ds.table, "scan", lambda **k: pytest.fail("unexpected full table scan"))
+    ds.backfill_roster()
+    assert scheduling.plan(ds, (7, 8), apply=True)[0] == {"a": 7}
+    add_users("a", "c")
+    ds.set_paused("b", False)
+    assert scheduling.plan(ds, (7, 8), apply=True)[0] == {"a": 7, "b": 8, "c": 7}
+
+
+def test_capacity_accounts_for_hourly_refill_and_no_unused_credit():
+    from digest.scheduling import projected_balance
+    assert projected_balance({7: 0, 12: 200000}) == 0
+    assert projected_balance({7: 120000, 8: 90000}) < 0
+    assert projected_balance({7: 120000, 12: 90000}, 10) == 10666
+
+
+def test_partial_send_retry_only_requeues_failed_user(queue, monkeypatch):
+    sqs, url = queue
+    add_users("a", "b")
+    for sid in ("a", "b"):
+        DynamoStore().assign_slot(sid, 8)
+    actual_send = sqs.send_message_batch
+    monkeypatch.setattr(dispatch.boto3, "client", lambda *a, **kw: sqs)
+
+    def partial(QueueUrl, Entries):
+        response = actual_send(QueueUrl=QueueUrl, Entries=Entries[:1])
+        response["Failed"] = [{"Id": "1", "Code": "Throttled"}]
+        return response
+
+    monkeypatch.setattr(sqs, "send_message_batch", partial)
+    event = {"scheduled_time": "2026-12-21T13:00:00Z"}
+    with pytest.raises(RuntimeError, match="could not queue: b"):
+        dispatch.handler(event, None)
+    monkeypatch.setattr(sqs, "send_message_batch", actual_send)
+    assert dispatch.handler(event, None)["queued"] == ["b"]
+    assert [body["user"] for body, group in received(sqs, url)] == ["a", "b"]
+
+
+def test_overflow_only_for_growth_and_stays_stable(monkeypatch):
+    from digest import scheduling
+    regular = list(range(7, 13))
+    mapped = dict(zip("abcdef", regular))
+    weights = dict.fromkeys(mapped, 38000)
+    initial, loads = scheduling.allocate(weights, regular, mapped, 13)
+    assert initial == mapped and 13 not in loads
+    weights["g"] = 25000
+    expanded, loads = scheduling.allocate(weights, regular, mapped, 13)
+    assert expanded == mapped | {"g": 13}
+    assert scheduling.projected_balance(loads) == -3000
+    assert scheduling.allocate(dict.fromkeys(expanded, 1000), regular, expanded, 13)[0] == expanded
+    monkeypatch.setenv("LITFETCH_OVERFLOW_HOUR", "13")
+    assert scheduling.scheduled_time("2026-12-21T18:00:00Z") == ("2026-12-21", 13)

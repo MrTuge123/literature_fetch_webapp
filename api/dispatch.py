@@ -7,17 +7,20 @@ PREFS item and sends one message per user to the FIFO queue the worker reads:
     {"users": ["wang_lab"]}                     just these
     {"dry_run": true}                           pass a dry_run flag on to every job
 
-    {"scheduled_time": "<ISO timestamp>"}     only that Monday slot
+    {"scheduled_time": "<ISO timestamp>"}       only that Monday slot
 
 All messages share one message group, so the worker gets them one at a time (Groq's per-minute
-limit can't take several users at once). The deduplication ID is user + date: SQS drops a
-repeat sent within 5 minutes (a retried invocation), so a retry can't queue anyone twice.
+limit can't take several users at once). Scheduled sends also persist weekly receipts
+so a delayed EventBridge retry skips accepted jobs.
 """
 import datetime as dt
 import json
 import os
 
 import boto3
+
+from digest import scheduling
+from digest.dynamo_store import DynamoStore
 
 GROUP = "weekly-digest"
 BATCH = 10                         # SQS SendMessageBatch takes at most 10 messages
@@ -31,7 +34,6 @@ def _queue_url():
 
 
 def _users(event):
-    from digest.dynamo_store import DynamoStore
     everyone = DynamoStore().list_subscribers()
     wanted = event.get("users")
     if wanted is None:
@@ -44,13 +46,12 @@ def _users(event):
 
 def handler(event, context):
     event = event or {}
-    from digest import scheduling
-    from digest.dynamo_store import DynamoStore
     scheduled = "scheduled_time" in event
     if scheduled:
         week, hour = scheduling.scheduled_time(event["scheduled_time"])
         store = DynamoStore()
-        phase = "preview" if event.get("dry_run") else "queued"
+        dry = event.get("dry_run", os.getenv("LITFETCH_DRY_RUN_DEFAULT", "false") != "false")
+        phase = "preview" if dry else "queued"
         users = [sid for sid in scheduling.scheduled_users(store, hour)
                  if not store.weekly_marker(sid, week, phase)]
     else:

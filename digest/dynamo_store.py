@@ -34,6 +34,7 @@ from digest.prefs import Preferences
 
 DEFAULT_TABLE = "LitFetch"
 REGION = "us-east-2"
+ROSTER_MARKER = {"PK": "SCHEDULE#META", "SK": "roster-v1"}
 DIRECTORY_MARKER = {"PK": "ADMIN#MIGRATIONS", "SK": "invite-directory-v1"}
 SEEN_TTL_DAYS = 400        # longer than any days_back (max 365), so an expired ID can't come back in a search
 DIGEST_USAGE_TTL_DAYS = 90
@@ -179,6 +180,8 @@ class DynamoStore:
         """Store a subscriber's settings. overwrite=False keeps an existing item (returns False).
         paused=True keeps the settings but leaves them out of the weekly round (list_subscribers).
         email: the website account's address (shown to admins; scripts leave it out)."""
+        # Index first. An orphan is harmless since dispatch checks PREFS too.
+        self.index_subscriber(prefs.id)
         settings = {k: v for k, v in prefs.to_sub().items() if k not in ("id", "file")}
         item = {"PK": _pk(prefs.id), "SK": "PREFS", "name": prefs.name, "settings": to_dynamo(settings),
                 "updated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
@@ -224,22 +227,43 @@ class DynamoStore:
         return {"paused": bool(item.get("paused", False)), "updated_at": item.get("updated_at"),
                 "email": item.get("email")}
 
-    def list_subscribers(self, include_paused=False):
+    def list_subscribers(self, include_paused=False, *, paced=False):
         """Every subscriber id with a PREFS item, paused ones only if asked (a Scan: fine for a
         lab, add an index past ~1,000 users)."""
         flt = Attr("SK").eq("PREFS")
         if not include_paused:
             flt = flt & Attr("paused").ne(True)
         kw = {"FilterExpression": flt, "ProjectionExpression": "PK"}
+        if paced:
+            kw.update(Limit=40, ReturnConsumedCapacity="TOTAL")
         ids = []
         while True:
             r = self.table.scan(**kw)
+            if paced and "LastEvaluatedKey" in r:
+                # Keep roster discovery below the table's 10 provisioned RCU/s.
+                time.sleep(float(r["ConsumedCapacity"]["CapacityUnits"]) / 7)
             ids += [i["PK"][len("USER#"):] for i in r["Items"]]
             if "LastEvaluatedKey" not in r:
                 return sorted(ids)
             kw["ExclusiveStartKey"] = r["LastEvaluatedKey"]
 
     # ---- weekly schedule, separate from editable preferences ----
+
+    def index_subscriber(self, sid):
+        try:
+            self.table.put_item(Item={"PK": "SCHEDULE#SLOTS", "SK": sid},
+                                ConditionExpression=Attr("PK").not_exists())
+        except self.table.meta.client.exceptions.ConditionalCheckFailedException:
+            pass  # already indexed, preserve the assigned hour
+
+    def roster_ready(self):
+        return "Item" in self.table.get_item(Key=ROSTER_MARKER, ConsistentRead=True)
+
+    def backfill_roster(self):
+        if not self.roster_ready():
+            for sid in self.list_subscribers(include_paused=True, paced=True):
+                self.index_subscriber(sid)
+            self.table.put_item(Item=ROSTER_MARKER)
 
     def peak_digest_tokens(self, sid):
         cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=30)
@@ -258,7 +282,7 @@ class DynamoStore:
         slots = {}
         while True:
             page = self.table.query(**args)
-            slots.update({i["SK"]: int(i["hour"]) for i in page["Items"]})
+            slots.update({i["SK"]: int(i["hour"]) if "hour" in i else None for i in page["Items"]})
             if "LastEvaluatedKey" not in page:
                 return slots
             args["ExclusiveStartKey"] = page["LastEvaluatedKey"]
@@ -273,7 +297,7 @@ class DynamoStore:
             return int(self.table.get_item(Key=key, ConsistentRead=True)["Item"]["hour"])
 
     def weekly_marker(self, sid, week, phase, *, save=False):
-        key = {"PK": f"SCHEDULE#{week}#{phase}", "SK": sid}
+        key = {"PK": f"SCHEDULE#{week}#{phase}", "SK": hashlib.sha256(sid.encode()).hexdigest()}
         if save:
             self.table.put_item(Item={**key, "ttl": int(time.time()) + 21 * 86400})
         else:
