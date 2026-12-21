@@ -165,3 +165,46 @@ def test_priority_then_shortest_digest_including_resumes(queue):
                                    "input_tokens": tokens, "output_tokens": 0})
     assert ds.peak_digest_tokens("big") == 27000
     assert ordered_roster(ds) == ["lab", "owner", "small", "new", "big"]
+
+
+def test_pause_drain_and_hourly_resume_in_order(queue, monkeypatch):
+    from api import worker
+    from digest import env, rate_limiter
+    sqs, url = queue
+    add_users("a", "b", "c")
+    ds = DynamoStore()
+    ds.set_priority(["b"])
+    monkeypatch.setattr(worker, "_deps", lambda: (ds, env.EnvSecrets()))
+    attempts = []
+
+    def pipeline(prefs, store, secrets, dry_run, progress):
+        attempts.append(prefs.id)
+        if prefs.id == "a":
+            if not progress:
+                progress["papers"] = [{"title": "saved"}]
+                raise rate_limiter.QuotaPause("TPD")
+            assert progress["papers"] == [{"title": "saved"}]
+        return []
+
+    monkeypatch.setattr(worker, "run_subscriber", pipeline)
+    def run(message):
+        event = {"Records": [{"messageId": "msg", "body": json.dumps(message)}]}
+        assert worker.handler(event, None) == {"batchItemFailures": []}
+
+    def tick(hour):
+        return dispatch.handler({"scheduled_time": f"2026-12-21T{hour}:00:00Z"}, None)["queued"]
+
+    assert tick(12) == ["b", "a", "c"]
+    first = received(sqs, url)
+    for body, _ in first:
+        run(body)
+    assert attempts == ["b", "a"]
+    assert tick(12) == []
+    assert tick(13) == ["a", "c"]
+    run(first[1][0])  # stale delivery from the exhausted round
+    for body, _ in received(sqs, url):
+        run(body)
+        run(body)
+    assert attempts == ["b", "a", "a", "c"]
+    assert tick(14) == []
+    assert dispatch.handler({"scheduled_time": "2026-12-22T06:00:00Z"}, None)["queued"] == []

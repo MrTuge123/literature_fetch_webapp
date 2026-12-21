@@ -59,6 +59,23 @@ class Backlog:
         return [sid for sid in row["order"] if sid not in row["jobs"] or
                 (row["jobs"][sid]["state"] == "waiting" and row["jobs"][sid]["tick"] < tick)]
 
+    def skip_reason(self, store, sid, tick):
+        row = self.read()
+        if not row or sid not in row["order"]:
+            return "expired"
+        prev = row["jobs"].get(sid)
+        if prev and (prev["state"] == "done" or prev["tick"] > tick
+                     or (prev["state"] == "waiting" and prev["tick"] == tick)):
+            return "duplicate"
+        if tick <= row.get("paused", -1):
+            # Drain the FIFO group without starting searches or using SQS retries.
+            self.mark([sid], tick, "waiting")
+            return "waiting"
+        if not store.active(sid):
+            self.mark([sid], tick, "done")
+            return "inactive"
+        return None
+
     def mark(self, users, tick, state, *, pause=False):
         def edit(row):
             changed = False

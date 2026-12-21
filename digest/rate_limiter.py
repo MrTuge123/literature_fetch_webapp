@@ -17,6 +17,10 @@ class Deferred(RuntimeError):
     """Must escape the pipeline's per-paper fallbacks and reach the job boundary."""
 
 
+class QuotaPause(Deferred):
+    """Groq has no capacity for the rest of the current hourly round."""
+
+
 def target():
     return int(os.getenv("LITFETCH_GROQ_TPM", "7000"))
 

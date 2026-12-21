@@ -17,6 +17,7 @@ import traceback
 from botocore.exceptions import BotoCoreError, ClientError
 
 from digest import env, rate_limiter, usage
+from digest.scheduling import Backlog
 from digest.pipeline import run_subscriber
 from digest.checkpoint import Checkpoint
 
@@ -53,27 +54,46 @@ def run_job(job, sent_timestamp=None, context=None):
             # FIFO serializes scheduled jobs. Cover a redispatch after SQS accepted
             # a send but dispatch died before writing its receipt.
             week = job.get("week")
+            tick = job.get("tick")
+            backlog = Backlog(store, week, dry) if week and tick is not None else None
+            if backlog:
+                reason = backlog.skip_reason(store, user, tick)
+                if reason:
+                    status = reason
+                    return {"user": user, "dry_run": dry, "failed": [], "status": reason}
             if week and not dry and store.weekly_marker(user, week, "finished"):
+                if backlog:
+                    backlog.mark([user], tick, "done")
                 status = "duplicate"
                 return {"user": user, "dry_run": dry, "failed": []}
             prefs = store.load_preferences(user)
             if prefs is None:
                 raise LookupError(f"no settings (PREFS item) for user {user!r}")
-            checkpoint = Checkpoint(store.table, prefs, week, dry) if "tick" in job else None
+            checkpoint = Checkpoint(store.table, prefs, week, dry) if backlog else None
             progress = checkpoint.load() if checkpoint else None
             with rate_limiter.shared(store.table, remaining, margin_ms=60_000 if checkpoint else 20_000):
                 try:
                     kwargs = {"progress": progress} if checkpoint else {}
                     failed = run_subscriber(prefs, store, secrets, dry_run=dry, **kwargs)
-                except rate_limiter.Deferred:
-                    if checkpoint:
-                        checkpoint.save(progress)
-                    raise
+                except rate_limiter.Deferred as exc:
+                    if not backlog:
+                        raise
+                    # Only acknowledge after both the snapshot and scheduling state
+                    # are durable. A failed write is a real SQS failure.
+                    checkpoint.save(progress)
+                    pause = isinstance(exc, rate_limiter.QuotaPause)
+                    backlog.mark([user], tick, "waiting", pause=pause)
+                    status = "deferred"
+                    print(json.dumps({"event": "digest_paused", "week": week, "tick": tick,
+                                      "scope": "round" if pause else "subscriber"}))
+                    return {"user": user, "dry_run": dry, "failed": [], "status": status}
             if week and not dry:
                 try:
                     store.weekly_marker(user, week, "finished", save=True)
                 except (BotoCoreError, ClientError):
                     print("Warning: unable to save delivery receipt after posting")
+            if backlog:
+                backlog.mark([user], tick, "done")
             status = "delivery_failed" if failed else "completed"
             if failed:
                 print(f"Warning: {user}: posting failed for {', '.join(failed)}")

@@ -125,7 +125,9 @@ def _groq_retry(error, attempt, window):
     print(json.dumps({"event": "groq_rate_limit", "limit_type": limit_type, **fields,
                       "retry_after_seconds": delay, "action": "defer" if defer else "retry"}))
     if defer:
-        raise rate_limiter.Deferred(f"Groq rate limit ({limit_type})") from None
+        pause = limit_type in {"TPD", "RPD"} or wait_ms > 90_000 or attempt == 4
+        error_type = rate_limiter.QuotaPause if pause else rate_limiter.Deferred
+        raise error_type(f"Groq rate limit ({limit_type})") from None
     window.wait(wait_ms)
 
 
