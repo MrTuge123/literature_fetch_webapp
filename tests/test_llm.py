@@ -5,7 +5,14 @@ import httpx
 import pytest
 from openai import BadRequestError
 
-from digest import llm, usage
+from digest import llm, rate_limiter, usage
+
+
+@pytest.fixture(autouse=True)
+def isolate_window(monkeypatch):
+    monkeypatch.setattr(llm.time, "sleep", lambda seconds: None)
+    with rate_limiter.shared(None):
+        yield
 
 
 class FakeClient:

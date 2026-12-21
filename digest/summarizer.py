@@ -203,7 +203,7 @@ def overview(papers, model, sub=None, pool=None):
             _readers(sub) + "Selected papers:\n\n" + "\n\n".join(items) + _landscape(papers, pool, sub)
             + f"\n\nWrite {OVERVIEW_RULES} Reply with the paragraph only.",
             model)
-    except (llm.RateLimited, OpenAIError) as e:
+    except (llm.RateLimited, OpenAIError, ValueError) as e:
         print(f"  Overview skipped ({e})")
         return None
 
@@ -263,7 +263,7 @@ def translate_zh(text, model, title=None, abstract=None):
             + f"Summary: {text}\n\n"
             f"Translate the summary into Simplified Chinese. {ZH_RULES} Reply with the translation only.",
             model)
-    except (llm.RateLimited, OpenAIError) as e:
+    except (llm.RateLimited, OpenAIError, ValueError) as e:
         print(f"  Chinese translation skipped ({e})")
         return None
 

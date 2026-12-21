@@ -16,7 +16,7 @@ import traceback
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from digest import env, usage
+from digest import env, rate_limiter, usage
 from digest.pipeline import run_subscriber
 
 _store = _secrets = None          # created on the first job, then reused while the Lambda is warm
@@ -38,7 +38,7 @@ def _dry_run(job):
     return os.getenv("LITFETCH_DRY_RUN_DEFAULT", "true").lower() != "false"
 
 
-def run_job(job, sent_timestamp=None):
+def run_job(job, sent_timestamp=None, context=None):
     """One subscriber's digest. Returns {"user", "dry_run", "failed": [chats that failed]}."""
     user = job.get("user") if isinstance(job, dict) else None
     if not user:
@@ -57,7 +57,9 @@ def run_job(job, sent_timestamp=None):
             prefs = store.load_preferences(user)
             if prefs is None:
                 raise LookupError(f"no settings (PREFS item) for user {user!r}")
-            failed = run_subscriber(prefs, store, secrets, dry_run=dry)
+            remaining = getattr(context, "get_remaining_time_in_millis", None)
+            with rate_limiter.shared(store.table, remaining):
+                failed = run_subscriber(prefs, store, secrets, dry_run=dry)
             if week and not dry:
                 store.weekly_marker(user, week, "finished", save=True)
             status = "delivery_failed" if failed else "completed"
@@ -82,9 +84,9 @@ def handler(event, context):
         failures = []
         for record in event["Records"]:
             try:
-                run_job(json.loads(record["body"]), record.get("attributes", {}).get("SentTimestamp"))
+                run_job(json.loads(record["body"]), record.get("attributes", {}).get("SentTimestamp"), context)
             except Exception:
                 traceback.print_exc()
                 failures.append({"itemIdentifier": record["messageId"]})
         return {"batchItemFailures": failures}
-    return run_job(event)
+    return run_job(event, context=context)

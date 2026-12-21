@@ -42,7 +42,10 @@ alert_email = app.node.try_get_context("alertEmail") or os.getenv("LITFETCH_ALER
 if not alert_email:
     raise SystemExit('Set the alarm email first: ~/.cdk.json {"context": {"alertEmail": "you@umich.edu"}} '
                      '(or LITFETCH_ALERT_EMAIL=...); use "none" for no alarm emails.')
-BackendStack(app, "LitFetchBackend", env=env,
+tpm = app.node.try_get_context("groqTargetTPM")
+if type(tpm) is not int or not 2048 <= tpm <= 8000:
+    raise SystemExit("groqTargetTPM must be an integer between 2048 and 8000")
+backend = BackendStack(app, "LitFetchBackend", env=env,
              digest_hours=app.node.try_get_context("digestHours"),
              schedule_enabled=flag("schedule", "off"),
              dry_run_default=flag("dryRun", "on"),
@@ -61,8 +64,11 @@ origins = [web.url]
 if app.node.try_get_context("localDev") != "off":
     origins.append("http://localhost:5173")
 origins += [o for o in (app.node.try_get_context("webOrigins") or "").split(",") if o]
-ApiStack(app, "LitFetchApi", env=env, web_origins=origins, email_via=email_via, site_url=web.url,
+api = ApiStack(app, "LitFetchApi", env=env, web_origins=origins, email_via=email_via, site_url=web.url,
          description="Literature Fetch: sign-in (Cognito) and the website's API")
+
+for function in (backend.worker, api.api_fn):
+    function.add_environment("LITFETCH_GROQ_TPM", str(tpm))
 
 cdk.Tags.of(app).add("project", "literature-fetch")       # every resource, so costs can be filtered
 app.synth()

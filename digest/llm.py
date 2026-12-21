@@ -6,13 +6,14 @@ config.yaml's provider: picks the API; model: picks the model on it.
 Groq's free tier caps tokens per minute (tpm below, 8K for gpt-oss-120b) and counts each request's
 max_tokens against it, so on Groq max_tokens is shrunk to fit what's left after the prompt."""
 import json
+import math
 import os
 import time
 
 import yaml
 from openai import BadRequestError, DefaultHttpxClient, OpenAI, RateLimitError
 
-from digest import env, usage
+from digest import env, rate_limiter, usage
 
 PROVIDERS = {
     "kimi": {"name": "Kimi", "key": "MOONSHOT_API_KEY", "base_url": "https://api.moonshot.ai/v1",
@@ -64,8 +65,14 @@ def _llm():
         http_client = DefaultHttpxClient(event_hooks={"request": [
             lambda request: usage.record_call(p["name"].lower()),
         ]})
-        _client = OpenAI(api_key=key, base_url=p["base_url"], http_client=http_client)
+        options = {"max_retries": 0} if p["name"] == "Groq" else {}
+        _client = OpenAI(api_key=key, base_url=p["base_url"], http_client=http_client, **options)
     return _client
+
+
+def _prompt_tokens(system, user):
+    # Include message framing. UTF-8 bytes make non-ASCII text less likely to be undercounted.
+    return math.ceil(len((system + user).encode()) / CHARS_PER_TOKEN) + 100
 
 
 def _options(model, system, user, max_tokens):
@@ -73,9 +80,10 @@ def _options(model, system, user, max_tokens):
     and a lower reasoning effort for gpt-oss models, which otherwise spend most of it thinking."""
     p, extra = provider(), {}
     if p.get("tpm"):
-        prompt = int((len(system) + len(user)) / CHARS_PER_TOKEN) + 100
-        room = p["tpm"] - prompt
-        max_tokens = max(1024, min(max_tokens or room, room))
+        room = min(p["tpm"], rate_limiter.target()) - _prompt_tokens(system, user)
+        if room < min(1024, max_tokens or 1024):
+            raise ValueError("Request too large for Groq pacing budget")
+        max_tokens = min(max_tokens or 1024, room, 2048)
     if max_tokens:
         extra["max_tokens"] = max_tokens
     if p.get("reasoning_effort") and "gpt-oss" in model:
@@ -100,14 +108,20 @@ def _complete(system, user, model, max_tokens=None, thinking=True):
     extra = _options(model, system, user, max_tokens)
     if not thinking and provider().get("thinking_toggle") and model not in _always_thinks:
         extra["extra_body"] = {"thinking": {"type": "disabled"}}   # only providers that accept it (Kimi)
+    window = rate_limiter.current.get() if name() == "Groq" else None
     for attempt in range(5):
+        if window:
+            ticket = window.reserve(_prompt_tokens(system, user) + extra["max_tokens"])
         try:
             r = _llm().chat.completions.create(
                 model=model,
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
                 **extra,
             )
-            usage.record_llm_response(getattr(r, "usage", None))
+            tokens = getattr(r, "usage", None)
+            usage.record_llm_response(tokens)
+            if window and tokens and tokens.prompt_tokens is not None and tokens.completion_tokens is not None:
+                window.reconcile(ticket, tokens.prompt_tokens + tokens.completion_tokens)
             return (r.choices[0].message.content or "").strip(), r.choices[0].finish_reason
         except BadRequestError as e:
             if "extra_body" in extra and "thinking" in str(e):     # this model can't turn reasoning off:
@@ -117,6 +131,8 @@ def _complete(system, user, model, max_tokens=None, thinking=True):
                 continue
             raise
         except RateLimitError as e:
+            if window:
+                window.reconcile(ticket, 0)
             wait = _wait(e, attempt)
             print(f"  {name()} rate limit hit, waiting {wait}s...")
             time.sleep(wait)

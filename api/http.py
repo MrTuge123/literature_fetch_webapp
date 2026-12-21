@@ -186,8 +186,8 @@ def delete_webhook(user, event):
 def preview(user, event):
     """Search with the settings in the body (or the saved ones): what would be found right now.
     Search only (no relevance scoring or summaries), so it fits API Gateway's 30-second limit."""
-    from digest import paper, sources
-    _deps()  # Inline settings skip _settings_of, but topic searches still need Parameter Store.
+    from digest import paper, rate_limiter, sources
+    store, _, _ = _deps()  # Inline settings skip _settings_of, but topic searches still need Parameter Store.
     body = _body(event)
     if body:
         settings = UserSettings.model_validate(body)
@@ -199,7 +199,11 @@ def preview(user, event):
     sub = to_preferences(user.id, user.email, settings, False).to_sub()
     sub["candidate_pool"] = 20
     try:
-        papers, report = sources.search_all(sub)
+        # Interactive previews share the budget but cannot wait a full minute.
+        with rate_limiter.shared(store.table, lambda: 1, margin_ms=0):
+            papers, report = sources.search_all(sub)
+    except rate_limiter.Deferred:
+        raise HttpError(429, "busy", "Groq is busy. Try again in a minute.")
     except RuntimeError as e:                                 # every source failed
         raise HttpError(502, "sources_down", str(e))
     return {"found": {name: (n if isinstance(n, int) else f"failed: {n}"[:200]) for name, n in report.items()},

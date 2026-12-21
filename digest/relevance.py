@@ -107,7 +107,7 @@ def _score_batch(batch, readers, model, thinking, tag):
         SYSTEM,
         f"Readers' research interest: {readers}\n\n{SCALE}\n\nPapers:\n\n" + "\n\n".join(items) + "\n\n"
         'Reply with JSON only, one integer score for every paper number, e.g. {"1": 7, "2": 2}.',
-        model, thinking=thinking)
+        model, thinking=thinking, max_tokens=1024 if llm.name() == "Groq" else 32768)
     scores = reply.get("scores") if isinstance(reply.get("scores"), dict) else reply
     for i, p in enumerate(batch, 1):
         try:

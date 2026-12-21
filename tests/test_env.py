@@ -40,7 +40,8 @@ def test_use_swaps_the_backend_for_every_reader(secrets):
 
 def test_llm_key_comes_from_the_backend(secrets, monkeypatch):
     seen = {}
-    def client(api_key, base_url, http_client):
+    def client(api_key, base_url, http_client, max_retries):
+        assert max_retries == 0
         http_client.close()
         seen.update(key=api_key, url=base_url)
         return object()
