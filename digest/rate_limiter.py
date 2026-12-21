@@ -7,6 +7,8 @@ from uuid import uuid4
 
 from boto3.dynamodb.conditions import Attr
 
+from digest import usage
+
 WINDOW_MS = 60_000
 KEY = {"PK": "RATE#GROQ", "SK": "WINDOW"}
 
@@ -26,6 +28,12 @@ class Window:
         self.margin_ms = margin_ms
         self.local = {}
 
+    def timeout(self):
+        self.check()
+        if self.remaining_ms:
+            return min(60, (self.remaining_ms() - self.margin_ms) / 1000)
+        return 60
+
     def check(self, delay_ms=0):
         if self.remaining_ms and self.remaining_ms() <= delay_ms + self.margin_ms:
             raise Deferred("Insufficient invocation time for Groq")
@@ -33,6 +41,7 @@ class Window:
     def wait(self, delay_ms):
         self.check(delay_ms)
         time.sleep(delay_ms / 1000)
+        usage.record_groq(wait_ms=delay_ms)
 
     def _read(self):
         if self.table is None:

@@ -15,6 +15,7 @@ class Usage:
         self._start = time.monotonic()
         self._calls = Counter()
         self._lock = Lock()  # literature sources run in parallel
+        self.groq_wait_ms = self.groq_rate_limits = 0
         self.input_tokens = 0
         self.output_tokens = 0
         self.cached_input_tokens = 0
@@ -30,6 +31,8 @@ class Usage:
             "queue_age_ms": queue_age_ms,
             "duration_ms": round((time.monotonic() - self._start) * 1000),
             "api_calls": dict(self._calls),
+            "groq_wait_ms": self.groq_wait_ms,
+            "groq_rate_limits": self.groq_rate_limits,
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
             "cached_input_tokens": self.cached_input_tokens,
@@ -73,3 +76,9 @@ def record_llm_response(tokens):
     usage.output_tokens += output_tokens or 0
     details = getattr(tokens, "prompt_tokens_details", None)
     usage.cached_input_tokens += getattr(details, "cached_tokens", None) or 0
+
+def record_groq(*, wait_ms=0, rate_limits=0):
+    usage = _active.get()
+    if usage is not None:
+        usage.groq_wait_ms += wait_ms
+        usage.groq_rate_limits += rate_limits

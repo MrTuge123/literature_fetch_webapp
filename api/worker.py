@@ -45,6 +45,7 @@ def run_job(job, sent_timestamp=None, context=None):
         raise ValueError('a job needs a user, e.g. {"user": "wang_lab"}')
     dry = _dry_run(job)
     status, prefs = "error", None
+    remaining = getattr(context, "get_remaining_time_in_millis", None)
     with usage.capture() as measurement:
         try:
             store, secrets = _deps()
@@ -57,17 +58,24 @@ def run_job(job, sent_timestamp=None, context=None):
             prefs = store.load_preferences(user)
             if prefs is None:
                 raise LookupError(f"no settings (PREFS item) for user {user!r}")
-            remaining = getattr(context, "get_remaining_time_in_millis", None)
             with rate_limiter.shared(store.table, remaining):
                 failed = run_subscriber(prefs, store, secrets, dry_run=dry)
             if week and not dry:
-                store.weekly_marker(user, week, "finished", save=True)
+                try:
+                    store.weekly_marker(user, week, "finished", save=True)
+                except (BotoCoreError, ClientError):
+                    print("Warning: unable to save delivery receipt after posting")
             status = "delivery_failed" if failed else "completed"
             if failed:
                 print(f"Warning: {user}: posting failed for {', '.join(failed)}")
             return {"user": user, "dry_run": dry, "failed": failed}
+        except rate_limiter.Deferred:
+            status = "deferred"
+            raise
         finally:
             report = {**measurement.snapshot(sent_timestamp), "status": status, "dry_run": dry}
+            report["slot"] = job.get("slot")
+            report["remaining_ms"] = remaining() if remaining else None
             if prefs is not None:
                 report["model"] = prefs.model
             print(json.dumps({"event": "digest_usage", "user": user, **report}))

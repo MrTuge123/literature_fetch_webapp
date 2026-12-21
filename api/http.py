@@ -200,7 +200,10 @@ def preview(user, event):
     sub["candidate_pool"] = 20
     try:
         # Interactive previews share the budget but cannot wait a full minute.
-        with rate_limiter.shared(store.table, lambda: 1, margin_ms=0):
+        import time
+        deadline = time.monotonic() + 18
+        with rate_limiter.shared(store.table, lambda: int((deadline - time.monotonic()) * 1000),
+                                 margin_ms=3000):
             papers, report = sources.search_all(sub)
     except rate_limiter.Deferred:
         raise HttpError(429, "busy", "Groq is busy. Try again in a minute.")

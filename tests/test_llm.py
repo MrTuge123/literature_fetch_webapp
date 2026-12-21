@@ -100,3 +100,28 @@ def test_usage_counts_sdk_retries_and_reported_tokens(monkeypatch):
     assert report["api_calls"] == {"groq": 3}
     assert report["input_tokens"] == 15 and report["output_tokens"] == 5
     assert report["cached_input_tokens"] == 3 and report["llm_responses_without_usage"] == 1
+
+
+def quota_error(kind, delay):
+    req = httpx.Request("POST", "https://api.example/v1/chat/completions")
+    return llm.RateLimitError(f"org_private ({kind}): Limit 200000, Used 199344, Requested 7329",
+                              response=httpx.Response(429, request=req, headers={"retry-after": delay}),
+                              body=None)
+
+
+@pytest.mark.parametrize("kind,delay", [("TPD", "2882.736"), ("TPD", "10"), ("TPM", "101")])
+def test_defers_without_sleep_or_fallback(use, kind, delay, monkeypatch, capsys):
+    client = use("groq", FakeClient(quota_error(kind, delay)))
+    monkeypatch.setattr(llm.time, "sleep", lambda _: pytest.fail("unexpected wait"))
+    with usage.capture() as stats, pytest.raises(rate_limiter.Deferred):
+        llm.ask_json("sys", "user", "model")
+    assert stats.groq_rate_limits == 1 and len(client.requests) == 1
+    log = capsys.readouterr().out
+    assert "org_private" not in log and '"requested": 7329' in log and '"action": "defer"' in log
+
+
+def test_short_minute_limit_retries_once(use):
+    client = use("groq", FakeClient(quota_error("TPM", "1.5")))
+    with usage.capture() as stats:
+        assert llm.ask_json("sys", "user", "model") == {"1": 7}
+    assert len(client.requests) == 2 and stats.groq_wait_ms == 1500

@@ -8,6 +8,7 @@ max_tokens against it, so on Groq max_tokens is shrunk to fit what's left after 
 import json
 import math
 import os
+import re
 import time
 
 import yaml
@@ -99,6 +100,35 @@ def _wait(err, attempt):
         return 20 * (attempt + 1)
 
 
+def _groq_retry(error, attempt, window):
+    """Extract only numeric quota fields, never the provider's raw message or IDs."""
+    usage.record_groq(rate_limits=1)
+    text = str(error)
+    kind = re.search(r"\b(TPD|TPM|RPD|RPM)\b", text, re.I)
+    limit_type = kind[1].upper() if kind else "unknown"
+    fields = {key.lower(): int(value) for key, value in
+              re.findall(r"\b(Limit|Used|Requested)[: ]+(\d+)", text, re.I)}
+    headers = error.response.headers
+    try:
+        if "retry-after" in headers:
+            delay = float(headers["retry-after"])
+        else:
+            delay = float(headers["retry-after-ms"]) / 1000
+        if not math.isfinite(delay) or delay < 0:
+            raise ValueError
+    except (KeyError, ValueError):
+        delay = 20 * (attempt + 1)
+    wait_ms = max(100, math.ceil(delay * 1000))
+    defer = limit_type in {"TPD", "RPD"} or wait_ms > 90_000 or attempt == 4
+    if window.remaining_ms and window.remaining_ms() <= wait_ms + window.margin_ms:
+        defer = True
+    print(json.dumps({"event": "groq_rate_limit", "limit_type": limit_type, **fields,
+                      "retry_after_seconds": delay, "action": "defer" if defer else "retry"}))
+    if defer:
+        raise rate_limiter.Deferred(f"Groq rate limit ({limit_type})") from None
+    window.wait(wait_ms)
+
+
 def _complete(system, user, model, max_tokens=None, thinking=True):
     """(reply text, finish_reason) of one chat completion. Retries with waits on rate limits
     (new Kimi accounts allow only 3 requests/min; Groq's free tier ~8K tokens/min);
@@ -112,6 +142,7 @@ def _complete(system, user, model, max_tokens=None, thinking=True):
     for attempt in range(5):
         if window:
             ticket = window.reserve(_prompt_tokens(system, user) + extra["max_tokens"])
+            extra["timeout"] = window.timeout()
         try:
             r = _llm().chat.completions.create(
                 model=model,
@@ -133,6 +164,8 @@ def _complete(system, user, model, max_tokens=None, thinking=True):
         except RateLimitError as e:
             if window:
                 window.reconcile(ticket, 0)
+                _groq_retry(e, attempt, window)
+                continue
             wait = _wait(e, attempt)
             print(f"  {name()} rate limit hit, waiting {wait}s...")
             time.sleep(wait)

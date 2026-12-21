@@ -116,3 +116,28 @@ def test_persists_failed_attempt_without_suppressing_sqs_retry(lambda_env, monke
     assert worker.handler(event, None) == expected
     items = DynamoStore()._query("lab", "DIGEST#")
     assert [item["usage"]["status"] for item in items] == ["error", "error"]
+
+
+def test_quota_deferral_persists_partial_usage_and_retries(lambda_env, monkeypatch):
+    from types import SimpleNamespace
+    from digest import rate_limiter, usage
+
+    def fail(*args, **kwargs):
+        usage.record_llm_response(SimpleNamespace(prompt_tokens=600, completion_tokens=50))
+        rate_limiter.current.get().wait(60000)
+
+    monkeypatch.setattr(worker, "run_subscriber", fail)
+    job = json.dumps({"user": "lab", "dry_run": False, "slot": 7})
+    context = SimpleNamespace(get_remaining_time_in_millis=lambda: 35000)
+    out = worker.handler({"Records": [{"messageId": "m", "body": job}]}, context)
+    assert out == {"batchItemFailures": [{"itemIdentifier": "m"}]}
+    report = DynamoStore()._query("lab", "DIGEST#")[0]["usage"]
+    assert report["status"] == "deferred" and report["slot"] == 7
+    assert report["input_tokens"] == 600 and report["remaining_ms"] == 35000
+
+
+def test_finished_week_is_not_delivered_again(lambda_env, calls):
+    job = {"user": "lab", "dry_run": False, "week": "2026-12-21"}
+    worker.handler(job, None)
+    worker.handler(job, None)
+    assert len(calls) == 1
