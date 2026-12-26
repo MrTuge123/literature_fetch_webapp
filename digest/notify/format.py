@@ -4,6 +4,19 @@ import datetime as dt
 ZH_LABEL = "中文概要："                  # before the Chinese summary (摘要 would read as "abstract")
 
 
+def review_label(p):
+    return "Literature Review" if p.get("review_tagged") else "Not tagged as literature review"
+
+
+def takeaway_lines(p):
+    lines = []
+    if p.get("takeaway"):
+        lines.append("Major Takeaway: " + p["takeaway"])
+    if p.get("summary_zh") and p.get("takeaway_zh"):
+        lines.append("核心要点：" + p["takeaway_zh"])
+    return lines
+
+
 def digest_title(sub):
     """'Wang Lab · paper digest': the first line of every chat's digest."""
     return f"{sub['name']} · paper digest"

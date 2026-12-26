@@ -1,10 +1,8 @@
-"""2-3 sentence plain-English summaries with Kimi, an overview of the whole digest, and Simplified
-Chinese translations of both.
+"""Per-paper takeaways and four-sentence paragraphs, a digest overview and optional
+Simplified Chinese translations. Batch first, then retry only missing papers."""
+import json
+import re
 
-Batched to save Kimi calls (new accounts allow only ~3 a minute):
-- summarize_all(): one call writes every paper's summary and the overview.
-- translate_all(): one call translates them all (only for chats with chinese_summary: true).
-If a batched reply can't be used, the papers it missed fall back to one call each."""
 from openai import OpenAIError
 
 from digest import llm
@@ -20,13 +18,20 @@ OVERVIEW_SYSTEM = ("You are an expert in the given field writing the opening par
                    "Be accurate and concise; use only what the titles, abstracts and summaries say.")
 STYLE = ("Start directly with the content (not 'This paper', 'The authors' or 'These papers'). "
          "No hype words (novel, groundbreaking, cutting-edge), no markdown.")
+FIELDS = ("takeaway", "introduction", "methods", "results", "conclusion")
+SUMMARY_SHAPE = {field: "..." for field in FIELDS}
 SUMMARY_RULES = (
-    "2-3 sentences (at most 70 words), plain text:\n"
-    "1. What problem they tackled and how (method, data or model system).\n"
-    "2. The main result, with the key numbers from the abstract if it gives them.\n"
-    "3. Only if the abstract clearly supports it: why it matters for the readers' interest.\n"
-    + STYLE + " Spell out an abbreviation the first time unless it is standard in the field. "
-    "If the abstract reports no results, say what they set out to do instead.")
+    "Write exactly one complete sentence per field, with no headings, labels or lists. "
+    "The takeaway stands alone. The other four sentences must read together as one natural "
+    "paragraph of at most 90 words, with smooth transitions.\n"
+    "takeaway: the most useful finding or message in at most 22 words.\n"
+    "introduction: the question or gap motivating the work.\n"
+    "methods: how the question was studied, including the data or model when given.\n"
+    "results: the strongest evidence, including a key number if available.\n"
+    "conclusion: what that evidence supports and its limits, without repeating the takeaway.\n"
+    "For reviews, describe the evidence covered and the synthesis. If details or results are "
+    "missing, state what is unknown rather than inventing a study or findings. Preserve uncertainty. "
+    + STYLE + " Spell out unfamiliar abbreviations on first use.")
 OVERVIEW_RULES = (
     "one paragraph of 4-6 sentences (at most 160 words), plain text, about the research landscape, "
     "not a list of papers:\n"
@@ -49,8 +54,9 @@ ZH_RULES = ("Keep gene, protein and drug names, abbreviations (e.g. TNBC, PD-1) 
             "as written.")
 NO_ABSTRACT = "No abstract available."
 RATE_LIMITED = "Summary unavailable (rate limited)."
-_cache = {}          # (paper key, model, interest) -> summary (subscribers with the same interest share it)
-_zh_cache = {}       # (paper key, model, interest) -> Chinese translation of that summary
+UNAVAILABLE = "Summary unavailable."
+_cache = {}          # (paper key, model, interest) -> (takeaway, paragraph)
+_zh_cache = {}       # (model, title, takeaway, paragraph) -> translated pair
 
 
 def interest(sub):
@@ -75,12 +81,32 @@ def _key(paper, model, sub):
 
 
 def _usable(summary):
-    return bool(summary) and summary not in (NO_ABSTRACT, RATE_LIMITED)
+    return bool(summary) and summary not in (NO_ABSTRACT, RATE_LIMITED, UNAVAILABLE)
 
 
 def _text(v):
     """v stripped if it's a non-empty string, else None (for values out of Kimi's JSON)."""
     return v.strip() if isinstance(v, str) and v.strip() else None
+
+
+def _summary_pair(value, *, chinese=False):
+    """Validate the five parts before caching. Keep field names out of the rendered paragraph."""
+    if not isinstance(value, dict):
+        return None
+    sentences = []
+    for field in FIELDS:
+        text = _text(value.get(field))
+        if not text:
+            return None
+        text = re.sub(r"^(?:major takeaway|takeaway|introduction|methods?|results?|conclusions?|"
+                      r"核心要点|要点|背景|引言|方法|结果|结论)\s*[:：]\s*", "", text, flags=re.I)
+        text = " ".join(text.split())
+        if not text:
+            return None
+        if text[-1] not in ".?!。？！":
+            text += "。" if chinese else "."
+        sentences.append(text)
+    return sentences[0], ("" if chinese else " ").join(sentences[1:])
 
 
 def _landscape(papers, pool, sub):
@@ -118,10 +144,11 @@ def summarize_all(papers, model, sub=None, pool=None):
     for p in papers:
         if not p["abstract"]:
             p["summary"] = NO_ABSTRACT
+            p.pop("takeaway", None)
         elif _usable(p.get("summary")):
             continue  # completed before an hourly pause
         elif _key(p, model, sub) in _cache:
-            p["summary"] = _cache[_key(p, model, sub)]
+            p["takeaway"], p["summary"] = _cache[_key(p, model, sub)]
         else:
             p["summary"] = None
             todo.append(p)
@@ -151,21 +178,22 @@ def _summarize_batch(papers, todo, model, sub, want_overview, pool=None):
             items.append(f"[{i}] Title: {p['title']}\n(no abstract)")
     nums = [str(papers.index(p) + 1) for p in todo]
     task = (f"For each of papers {', '.join(nums)}, write a summary: {SUMMARY_RULES}\n\n")
-    shape = '{"summaries": {"' + nums[0] + '": "..."}}'
+    shape = {"summaries": {nums[0]: SUMMARY_SHAPE}}
     if want_overview:
         task += f"Also write the overview that opens the digest: {OVERVIEW_RULES}\n\n"
-        shape = shape[:-1] + ', "overview": "..."}'
+        shape["overview"] = "..."
     reply = llm.ask_json(
         SYSTEM,
         _readers(sub) + "Selected papers:\n\n" + "\n\n".join(items)
         + (_landscape(papers, pool, sub) if want_overview else "") + "\n\n" + task
-        + "Reply with JSON only: " + shape + ", with one summary per paper number listed above.",
+        + "Reply with JSON only: " + json.dumps(shape) + ", with one summary per paper number listed above.",
         model)
     summaries = reply.get("summaries") if isinstance(reply.get("summaries"), dict) else {}
     for n, p in zip(nums, todo):
-        s = _text(summaries.get(n))
-        if s:
-            p["summary"] = _cache[_key(p, model, sub)] = s
+        pair = _summary_pair(summaries.get(n))
+        if pair:
+            _cache[_key(p, model, sub)] = pair
+            p["takeaway"], p["summary"] = pair
     missed = sum(p["summary"] is None for p in todo)
     if missed:
         print(f"  {llm.name()}'s reply left out {missed} summar{'y' if missed == 1 else 'ies'}; writing them one by one.")
@@ -175,21 +203,28 @@ def _summarize_batch(papers, todo, model, sub, want_overview, pool=None):
 # ---------- English: one at a time (fallbacks) ----------
 
 def summarize(paper, model, sub=None):
-    """2-3 sentences on one paper, tailored to the subscriber's interest when sub is given."""
+    """Set the takeaway and return the paragraph for a single paper."""
     if not paper["abstract"]:
         return NO_ABSTRACT
     key = _key(paper, model, sub)
     if key not in _cache:
         try:
-            _cache[key] = llm.ask(
+            reply = llm.ask_json(
                 SYSTEM,
                 (f"Readers' research interest: {interest(sub)}\n\n" if sub else "")
                 + f"Title: {paper['title']}\n\nAbstract: {paper['abstract']}\n\n"
-                f"Write {SUMMARY_RULES} Reply with the summary only.",
+                f"{SUMMARY_RULES} Reply with JSON only: {json.dumps(SUMMARY_SHAPE)}",
                 model)
+            pair = _summary_pair(reply)
+            if not pair:
+                return UNAVAILABLE
+            _cache[key] = pair
         except llm.RateLimited:
             return RATE_LIMITED
-    return _cache[key]
+        except (OpenAIError, ValueError):
+            return UNAVAILABLE
+    paper["takeaway"], paragraph = _cache[key]
+    return paragraph
 
 
 def overview(papers, model, sub=None, pool=None):
@@ -212,44 +247,57 @@ def overview(papers, model, sub=None, pool=None):
 
 # ---------- Chinese ----------
 
+def _translation_key(p, model):
+    return model, p["title"], p.get("takeaway"), p["summary"]
+
+
+def _translate_batch(todo, overview_text, model):
+    """Use the same five fields for a batch and for a single missing translation."""
+    items = {n: {"title": p["title"], "takeaway": p["takeaway"], "paragraph": p["summary"]}
+             for n, p in todo.items()}
+    shape = {next(iter(todo)): SUMMARY_SHAPE} if todo else {}
+    if overview_text:
+        items["overview"] = overview_text
+        shape["overview"] = "..."
+    reply = llm.ask_json(
+        ZH_SYSTEM,
+        "Translate each takeaway and its four-sentence paragraph into Simplified Chinese. "
+        "Use the title for context only. Translate each sentence into exactly one sentence, "
+        "in order, without labels or headings. Translate the overview as a separate string if present. "
+        + ZH_RULES + "\n" + json.dumps(items, ensure_ascii=False)
+        + "\nReply with JSON only, one entry per input key, following this example: " + json.dumps(shape),
+        model)
+    for n, p in todo.items():
+        pair = _summary_pair(reply.get(n), chinese=True)
+        if pair:
+            _zh_cache[_translation_key(p, model)] = pair
+            p["takeaway_zh"], p["summary_zh"] = pair
+    return _text(reply.get("overview")) if overview_text else None
+
+
 def translate_all(papers, overview_text, model, sub=None):
-    """Set p["summary_zh"] on every paper and return the overview in Chinese. One Kimi call;
-    whatever it misses is translated one call each. None wherever there's nothing to translate
-    or Kimi fails (that part then goes out in English only)."""
+    """Translate the overview and summaries together, retrying only missing entries."""
     todo = {}
     for i, p in enumerate(papers, 1):
-        if p.get("summary_zh"):
+        if p.get("summary_zh") or not _usable(p.get("summary")):
             continue
-        p["summary_zh"] = None
-        if not _usable(p.get("summary")):
-            continue
-        key = _key(p, model, sub)
+        key = _translation_key(p, model)
         if key in _zh_cache:
-            p["summary_zh"] = _zh_cache[key]
-        else:
+            p["takeaway_zh"], p["summary_zh"] = _zh_cache[key]
+        elif p.get("takeaway"):
             todo[str(i)] = p
+        else:
+            # A checkpoint from before takeaways contains only a plain paragraph.
+            p["summary_zh"] = to_chinese(p, model, sub)
     if not todo and not overview_text:
         return None
     overview_zh = None
-    items = [f"[{n}] (title, for context only: {p['title']})\n{p['summary']}" for n, p in todo.items()]
-    if overview_text:
-        items.append(f"[overview]\n{overview_text}")
     try:
-        reply = llm.ask_json(
-            ZH_SYSTEM,
-            "Translate each numbered text below into Simplified Chinese (not the titles). " + ZH_RULES
-            + "\n\n" + "\n\n".join(items) + "\n\n"
-            'Reply with JSON only, the translation under each label, e.g. {"1": "...", "overview": "..."}.',
-            model)
-        for n, p in todo.items():
-            zh = _text(reply.get(n))
-            if zh:
-                p["summary_zh"] = _zh_cache[_key(p, model, sub)] = zh
-        overview_zh = _text(reply.get("overview")) if overview_text else None
-    except (llm.RateLimited, OpenAIError, ValueError) as e:
-        print(f"  Batched Chinese translation failed ({e}); translating one at a time.")
+        overview_zh = _translate_batch(todo, overview_text, model)
+    except (llm.RateLimited, OpenAIError, ValueError):
+        print("Batched Chinese translation failed; translating one at a time.")
     for p in todo.values():
-        if not p["summary_zh"]:
+        if not p.get("summary_zh"):
             p["summary_zh"] = to_chinese(p, model, sub)
     if overview_text and not overview_zh:
         overview_zh = translate_zh(overview_text, model)
@@ -277,10 +325,17 @@ def to_chinese(paper, model, sub=None):
     or Kimi fails."""
     if not _usable(paper.get("summary")):
         return None
-    key = _key(paper, model, sub)
+    key = _translation_key(paper, model)
     if key not in _zh_cache:
+        if paper.get("takeaway"):
+            try:
+                _translate_batch({"1": paper}, None, model)
+            except (llm.RateLimited, OpenAIError, ValueError):
+                return None
+            return paper.get("summary_zh")
         zh = translate_zh(paper["summary"], model, title=paper["title"], abstract=paper.get("abstract"))
         if zh is None:
             return None
-        _zh_cache[key] = zh
-    return _zh_cache[key]
+        _zh_cache[key] = (None, zh)
+    paper["takeaway_zh"], paragraph = _zh_cache[key]
+    return paragraph

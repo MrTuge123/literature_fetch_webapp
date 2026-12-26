@@ -8,6 +8,7 @@ import { Alert } from "./ui";
 const formats = [
   ["markdown", "Markdown", "Recommended for AI-assisted research and notes."],
   ["json", "JSON", "Structured data for research agents and scripts."],
+  ["jsonl", "JSONL", "All ranked papers, including those never sent. The time range uses the date each paper was last ranked."],
   ["pdf", "PDF", "A reading list with printable network diagrams."],
 ] as const;
 
@@ -21,11 +22,11 @@ const options: [keyof HistoryContent, string][] = [
   ["profile", "Research profile and preferences"],
 ];
 
-export default function ExportHistory({ disabled }: { disabled: boolean }) {
+export default function ExportHistory({ hasDeliveries }: { hasDeliveries: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
   const [range, setRange] = useState<HistoryRange>("month");
-  const [format, setFormat] = useState<HistoryFormat>("markdown");
+  const [format, setFormat] = useState<HistoryFormat>(hasDeliveries ? "markdown" : "jsonl");
   const [content, setContent] = useState(allContent);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -54,8 +55,13 @@ export default function ExportHistory({ disabled }: { disabled: boolean }) {
       const file = await downloadHistory(range, format, content, controller.signal);
       if (controller.signal.aborted) return;
       if (!file) {
-        setError(range === "all" ? "No digests are available to export."
-          : "No digests were delivered in this period. Try a longer time range.");
+        if (format === "jsonl") {
+          setError(range === "all" ? "No papers have been ranked yet."
+            : "No papers were ranked in this period. Try a longer time range.");
+        } else {
+          setError(range === "all" ? "No digests are available to export."
+            : "No digests were delivered in this period. Try a longer time range.");
+        }
         return;
       }
       setDownload(file);
@@ -72,7 +78,7 @@ export default function ExportHistory({ disabled }: { disabled: boolean }) {
 
   return (
     <>
-      <button type="button" className="btn" disabled={disabled} aria-haspopup="dialog"
+      <button type="button" className="btn" aria-haspopup="dialog"
         onClick={() => { setDownload(""); dialog.current?.showModal(); }}>
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"
           stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -111,31 +117,39 @@ export default function ExportHistory({ disabled }: { disabled: boolean }) {
               </div>
               <fieldset aria-describedby="format-hint">
                 <legend className="label">File format</legend>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {formats.map(([value, label]) => (
                     <label key={value} className={`cursor-pointer rounded-md border py-2 text-center font-medium has-focus-visible:ring-2 has-focus-visible:ring-indigo-500 has-focus-visible:ring-offset-2 ${format === value
                       ? "border-indigo-600 bg-indigo-50 text-indigo-700" : "border-slate-300 text-slate-700 hover:bg-slate-50"}`}>
                       <input type="radio" name="format" className="sr-only" value={value}
-                        checked={format === value} onChange={() => setFormat(value)} />
+                        checked={format === value} onChange={() => { setFormat(value); setError(""); }} />
                       {label}
                     </label>
                   ))}
                 </div>
                 <p className="hint mt-2" id="format-hint">{hint}</p>
               </fieldset>
-              <fieldset>
-                <legend className="label">Include</legend>
-                <div className="grid gap-x-4 sm:grid-cols-2">
-                  {options.map(([key, label]) => (
-                    <label key={key} className={`flex cursor-pointer items-center gap-2.5 py-1.5 text-slate-700 sm:py-2 ${key === "profile" ? "sm:col-span-2" : ""}`}>
-                      <input type="checkbox" className="size-4 shrink-0 accent-indigo-600" checked={content[key]}
-                        onChange={(event) => setContent({ ...content, [key]: event.target.checked })} />
-                      {label}
-                    </label>
-                  ))}
+              {format === "jsonl" ? (
+                <div className="rounded-lg bg-slate-50 p-3 text-slate-700">
+                  <p className="font-medium">One paper per line · 25 fixed fields</p>
+                  <p className="mt-1">Includes available abstracts, summaries, scores, author metrics, links,
+                    references and delivery dates. Your research profile is excluded.</p>
                 </div>
-                <p className="hint">Your profile includes saved searches and interests.</p>
-              </fieldset>
+              ) : (
+                <fieldset>
+                  <legend className="label">Include</legend>
+                  <div className="grid gap-x-4 sm:grid-cols-2">
+                    {options.map(([key, label]) => (
+                      <label key={key} className={`flex cursor-pointer items-center gap-2.5 py-1.5 text-slate-700 sm:py-2 ${key === "profile" ? "sm:col-span-2" : ""}`}>
+                        <input type="checkbox" className="size-4 shrink-0 accent-indigo-600" checked={content[key]}
+                          onChange={(event) => setContent({ ...content, [key]: event.target.checked })} />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                  <p className="hint">Your profile includes saved searches and interests.</p>
+                </fieldset>
+              )}
             </fieldset>
           </div>
           <div className="space-y-3 border-t border-slate-200 px-5 py-4 sm:px-6">

@@ -28,7 +28,7 @@ from email.utils import formataddr
 
 from digest import env, paper, usage
 from digest.notify.format import (CONNECTIONS_TITLE, ZH_LABEL, connection_lines, date_range, digest_title,
-                                  impact_line, stats_line)
+                                  impact_line, review_label, stats_line, takeaway_lines)
 
 NAME = "Email"
 SENDER_NAME = "LitFetch: Paper Digest"
@@ -78,6 +78,29 @@ def _chip(text, fg, bg):
             f'background:{bg};color:{fg};font-size:12px;line-height:18px">{html.escape(text)}</span>')
 
 
+def _byline_html(p):
+    color, bg = ("#116349", "#e5f6ef") if p.get("review_tagged") else (MUTED, BG)
+    # Inline children wrap naturally in narrow clients without flex support.
+    return (f'<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;'
+            f'font-size:12px;line-height:18px;margin-top:3px">'
+            f'<span style="color:{MUTED};margin-right:6px">{html.escape(_authors(p))}</span>'
+            f'<span style="display:inline-block;color:{color};background:{bg};border-radius:10px;'
+            f'padding:1px 8px;margin:2px 0">{review_label(p)}</span></div>')
+
+
+def _takeaway_html(p):
+    if not p.get("takeaway"):
+        return ""
+    zh = ""
+    if p.get("summary_zh") and p.get("takeaway_zh"):
+        zh = (f'<div lang="zh-Hans" style="margin-top:5px;color:{MUTED}">'
+              f'<strong>核心要点</strong>　{html.escape(p["takeaway_zh"])}</div>')
+    return (f'<div style="background:#f1f7ff;border-left:3px solid {ACCENT};border-radius:4px;'
+            f'margin:8px 0 12px;padding:10px 13px;font-size:14px;line-height:21px;color:{INK}">'
+            f'<strong style="display:block;margin-bottom:3px;font-size:12px;color:{ACCENT}">'
+            f'Major Takeaway</strong>{html.escape(p["takeaway"])}{zh}</div>')
+
+
 def _paper_html(i, p):
     e = html.escape
     title_url = paper.url(p)
@@ -107,8 +130,9 @@ def _paper_html(i, p):
       <a href="{e(title_url)}" style="color:{INK};font-size:16px;font-weight:600;line-height:22px;
          text-decoration:none">{e(p["title"])}</a>
       <div style="color:{MUTED};font-size:13px;line-height:19px;margin-top:4px">{meta}</div>
-      <div style="color:{FAINT};font-size:12px;line-height:18px;margin-top:2px">{e(_authors(p))}</div>
+      {_byline_html(p)}
       <div style="margin-top:8px">{chips}</div>
+      {_takeaway_html(p)}
       <p style="color:{INK};font-size:14px;line-height:21px;margin:6px 0 12px">{e(p["summary"])}</p>{zh}
       <div>{buttons}</div>
     </td></tr></table>
@@ -141,8 +165,10 @@ def build(top, sub, context=None):
     if overview:
         text += ["Overview: " + overview, ""] + ([ZH_LABEL + overview_zh, ""] if overview_zh else [])
     for i, p in enumerate(top, 1):
-        text += [f"{i}. {p['title']}", f"   {impact_line(p)}", f"   {_authors(p)}",
-                 "", "   " + p["summary"], ""]
+        byline = " · ".join(filter(None, (_authors(p), review_label(p))))
+        text += [f"{i}. {p['title']}", f"   {impact_line(p)}", f"   {byline}"]
+        text += ["   " + line for line in takeaway_lines(p)]
+        text += ["", "   " + p["summary"], ""]
         if p.get("summary_zh"):
             text += ["   " + ZH_LABEL + p["summary_zh"], ""]
         text += [f"   {label}: {u}" for label, u in paper.links(p)] + [""]

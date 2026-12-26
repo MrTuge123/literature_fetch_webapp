@@ -43,6 +43,7 @@ def search(sub, query, since, limit):
             pmid=oa._short((w.get("ids") or {}).get("pmid")),
             arxiv_id=arxiv_id,
             openalex_id=oa._short(w.get("id")),
+            publication_types=w.get("type"),
             url=loc.get("landing_page_url") or w.get("id"),
             keywords=[k.get("display_name") for k in w.get("keywords") or []],
             preprint=preprint,

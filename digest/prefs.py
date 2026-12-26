@@ -12,6 +12,7 @@ from typing import Literal, Union
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 SOURCE_KEYS = ("pubmed", "europepmc", "openalex", "semantic_scholar", "arxiv")
+ReviewPreference = Literal["none", "less", "neutral", "more"]
 Number = Union[int, float]      # keeps 60 as 60 and 0.3 as 0.3 (a plain float would turn 60 into 60.0)
 
 
@@ -26,6 +27,7 @@ class SourceSettings(_Strict):
 
 
 class Ranking(_Strict):
+    review_preference: ReviewPreference = "neutral"
     relevance_weight: Number = Field(1.0, ge=0)
     author_weight: Number = Field(0.6, ge=0)
     journal_weight: Number = Field(0.4, ge=0)

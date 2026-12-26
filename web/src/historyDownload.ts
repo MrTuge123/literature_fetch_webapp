@@ -1,12 +1,12 @@
 import { selectHistory, type HistoryContent } from "./historyContent";
-import { loadResearchHistory, type HistoryRange, type ResearchHistory } from "./historyExport";
+import { loadRankedHistory, loadResearchHistory, type HistoryRange, type ResearchHistory } from "./historyExport";
 import { historyMarkdown } from "./historyMarkdown";
 
-export type HistoryFormat = "markdown" | "json" | "pdf";
+export type HistoryFormat = "markdown" | "json" | "pdf" | "jsonl";
 
 // Separate generation from the browser action so a caller can reuse a loaded
 // history for more than one format without repeating API requests.
-export async function historyFile(history: ResearchHistory, format: HistoryFormat, content?: Partial<HistoryContent>) {
+export async function historyFile(history: ResearchHistory, format: Exclude<HistoryFormat, "jsonl">, content?: Partial<HistoryContent>) {
   const selected = await selectHistory(history, content);
   const base = `litfetch-history-${history.range.preset}-${history.export_date}`;
   if (format === "pdf") {
@@ -39,9 +39,17 @@ export function saveHistoryFile(file: File) {
 export async function downloadHistory(
   range: HistoryRange, format: HistoryFormat, content?: Partial<HistoryContent>, signal?: AbortSignal,
 ) {
-  const history = await loadResearchHistory(range, signal);
-  if (!history.digests.length) return null;
-  const file = await historyFile(history, format, content);
+  let file: File;
+  if (format === "jsonl") {
+    const { date, rows } = await loadRankedHistory(range, signal);
+    if (!rows.length) return null;
+    file = new File(rows.map(row => JSON.stringify(row) + "\n"),
+      `litfetch-ranked-${range}-${date}.jsonl`, { type: "application/x-ndjson;charset=utf-8" });
+  } else {
+    const history = await loadResearchHistory(range, signal);
+    if (!history.digests.length) return null;
+    file = await historyFile(history, format, content);
+  }
   signal?.throwIfAborted();
   saveHistoryFile(file);
   return file.name;

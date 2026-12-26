@@ -41,6 +41,7 @@ def search(sub, query, since, limit):
             doi=ext.get("DOI"),
             pmid=ext.get("PubMed"),
             arxiv_id=ext.get("ArXiv"),
+            publication_types=x.get("publicationTypes"),
             url=x.get("url"),
             preprint=preprint,
         ))

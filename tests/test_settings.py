@@ -45,12 +45,22 @@ def test_slack_only_with_their_own_webhook():
     ({"query": "a AND b"}, "exactly one"),                                     # topic is set too
     ({"topic": None}, "exactly one"),
     ({"ranking": {"key_words": ["x"] * 31}}, "at most 30"),
+    ({"ranking": {"review_preference": "invalid"}}, "review_preference"),
     ({"delivery": {"email": True, "to": ["someone@else.edu"]}}, "to"),
 ])
 def test_unsafe_or_out_of_range_settings_are_refused(change, problem):
     with pytest.raises(ValidationError) as e:
         good(**change)
     assert problem in str(e.value)
+
+
+@pytest.mark.parametrize("value", ["none", "less", "neutral", "more"])
+def test_review_preference_round_trip(value):
+    assert good().ranking.review_preference == "neutral"
+    settings = good(ranking={"review_preference": value})
+    prefs = to_preferences(USER, "me@umich.edu", settings, has_webhook=False)
+    assert prefs.to_sub()["ranking"]["review_preference"] == value
+    assert from_preferences(prefs).ranking.review_preference == value
 
 
 def test_round_trip_through_preferences():

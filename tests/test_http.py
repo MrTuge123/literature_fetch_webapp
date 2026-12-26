@@ -310,6 +310,56 @@ def test_approval_still_returns_the_code_if_the_email_fails(sent, monkeypatch):
 EXPORT = "/me/history/export"
 
 
+def test_ranked_export_preserves_jsonl_schema_and_only_own_papers():
+    request = {"range": "all", "view": "ranked"}
+    assert call("POST", EXPORT, request, claims=None)[0] == 401
+    assert call("PUT", "/me/preferences", SETTINGS)[0] == 200
+    author = {"id": "A1", "name": "Lee", "h": 12, "role": "first"}
+    sent = paper.new("PubMed", "Delivered", doi="10.1/a", authors=["Lee"])
+    sent.update(score=0.954, relevance=0, summary="Original.\nSecond line.", year=2025,
+                key_authors=[author], top_author={**author, "private": "hidden"})
+    candidate = paper.new("PubMed", "Unsent", doi="10.1/b", abstract="完整\nabstract")
+    candidate.update(score=0)
+    DynamoStore().save_history(ALICE["sub"], [sent, candidate], posted=[sent])
+    status, page = call("POST", EXPORT, request)
+    assert status == 200 and page["view"] == "ranked" and page["next_cursor"] is None
+    assert "profile" not in page and ALICE["email"] not in json.dumps(page)
+    delivered, unsent = sorted(page["records"], key=lambda row: row["rank"])
+    fields = ("title score relevance relevance_for rank posted_at first_seen last_seen journal "
+              "journal_citedness preprint top_author key_authors keyword_hits keywords summary "
+              "abstract link pmid doi arxiv_id openalex_id references sources ids").split()
+    assert list(delivered) == list(unsent) == fields
+    assert delivered["top_author"] == author and delivered["key_authors"] == [author]
+    assert delivered["score"] == 0.954 and delivered["relevance"] == 0
+    assert delivered["posted_at"] and delivered["summary"] == sent["summary"]
+    assert unsent["posted_at"] is None and unsent["summary"] is None
+    assert unsent["abstract"] == candidate["abstract"] and unsent["score"] == 0
+    assert call("POST", EXPORT, request, claims=BOB)[1]["records"] == []
+
+
+def test_ranked_export_pages_by_last_seen_and_binds_cursor_to_view(dynamo_table):
+    today = datetime.now(timezone.utc).date()
+    with dynamo_table.batch_writer() as batch:
+        for i in range(104):
+            record = {"title": str(i), "first_seen": "2020-01-01", "posted_at": None}
+            if i != 103:
+                age = 7 if i < 100 else 106 - i
+                record["last_seen"] = (today - timedelta(days=age)).isoformat()
+            batch.put_item(Item={"PK": "USER#" + ALICE["sub"], "SK": f"HIST#{i:03d}", "record": record})
+    request = {"view": "ranked", "range": "week"}
+    first = call("POST", EXPORT, request)[1]
+    assert first["records"] == [] and first["next_cursor"]
+    body = {**request, "cursor": first["next_cursor"]}
+    assert call("POST", EXPORT, {**body, "view": "delivered"})[0] == 400
+    assert call("POST", EXPORT, body, claims=BOB)[0] == 400
+    status, last = call("POST", EXPORT, body)
+    assert status == 200 and last["next_cursor"] is None
+    assert [r["title"] for r in last["records"]] == ["100", "101", "102"]
+    all_history = {**request, "range": "all"}
+    cursor = call("POST", EXPORT, all_history)[1]["next_cursor"]
+    assert call("POST", EXPORT, {**all_history, "cursor": cursor})[1]["records"][-1]["title"] == "103"
+
+
 def test_history_export_only_includes_own_deliveries_and_research_settings(monkeypatch):
     from digest import openalex
 

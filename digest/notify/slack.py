@@ -3,7 +3,7 @@ import requests
 
 from digest import paper, usage
 from digest.notify.format import (CONNECTIONS_TITLE, ZH_LABEL, connection_lines, date_range, digest_title,
-                                  impact_line, stats_line)
+                                  impact_line, review_label, stats_line, takeaway_lines)
 
 NAME = "Slack"
 
@@ -22,9 +22,11 @@ def build(top, sub, context=None):
         zh = f"\n{ZH_LABEL}{esc(context['overview_zh'])}" if context.get("overview_zh") else ""
         lines.append(f"*Overview:* {esc(context['overview'])}{zh}\n")
     for p in top:
+        takeaway = "".join(f"{esc(line)}\n" for line in takeaway_lines(p))
         zh = f"{ZH_LABEL}{esc(p['summary_zh'])}\n" if p.get("summary_zh") else ""
         lines.append(f"*<{paper.url(p)}|{esc(p['title'])}>*\n"
-                     f"_{esc(impact_line(p))}_\n"
+                     f"_{esc(impact_line(p))} · {review_label(p)}_\n"
+                     f"{takeaway}"
                      f"{esc(p['summary'])}\n"
                      f"{zh}")
     if context.get("connections"):

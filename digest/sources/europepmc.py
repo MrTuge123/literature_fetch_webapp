@@ -41,6 +41,7 @@ def search(sub, query, since, limit):
             pmid=x.get("pmid"),
             url=f"https://europepmc.org/article/{src}/{x.get('id')}" if src and x.get("id") else None,
             keywords=(x.get("keywordList") or {}).get("keyword", []),
+            publication_types=(x.get("pubTypeList") or {}).get("pubType") or x.get("pubType"),
             preprint=preprint,
         ))
     return out

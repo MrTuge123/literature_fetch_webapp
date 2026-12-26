@@ -25,6 +25,7 @@ const saved: ApiSettings = {
 describe("settings form", () => {
   it("round-trips the API's settings", () => {
     const form = fromApi(saved);
+    expect(form.ranking.review_preference).toBe("neutral");
     expect(form.mode).toBe("topic");
     expect(form.sources.europepmc.enabled).toBe(false);
     const back = toApi(form);
@@ -33,6 +34,12 @@ describe("settings form", () => {
     expect(back.sources.arxiv).toEqual({ enabled: true, query: "cat:q-bio.GN" });
     expect(back.sources.openalex).toEqual({ enabled: false, query: null });
     expect(back.ranking).toEqual(saved.ranking);
+  });
+
+  it.each(["none", "less", "neutral", "more"] as const)("saves and restores %s for reviews", value => {
+    const form = fromApi(saved);
+    form.ranking.review_preference = value;
+    expect(fromApi(toApi(formSchema.parse(form))).ranking.review_preference).toBe(value);
   });
 
   it("defaults the role restriction on the author boost to off and round-trips when enabled", () => {

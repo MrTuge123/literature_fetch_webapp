@@ -10,6 +10,7 @@ export const SOURCES = [
   { key: "arxiv", label: "arXiv" },
 ] as const;
 export type SourceKey = (typeof SOURCES)[number]["key"];
+export const REVIEW_PREFERENCES = ["none", "less", "neutral", "more"] as const;
 
 // ----- what the API sends and accepts -----
 
@@ -23,6 +24,7 @@ export type ApiSettings = {
   days_back: number;
   max_papers: number;
   ranking: {
+    review_preference?: (typeof REVIEW_PREFERENCES)[number];
     preferred_authors: string[];
     preferred_author_roles_only?: boolean;
     preferred_journals: string[];
@@ -61,6 +63,7 @@ export const formSchema = z
     days_back: int(1, 60),
     max_papers: int(1, 10),
     ranking: z.object({
+      review_preference: z.enum(REVIEW_PREFERENCES),
       preferred_authors: words(30),
       preferred_author_roles_only: z.boolean(),
       preferred_journals: words(30),
@@ -96,6 +99,7 @@ export function defaultForm(name = ""): FormValues {
     days_back: 7,
     max_papers: 5,
     ranking: {
+      review_preference: "neutral",
       preferred_authors: [],
       preferred_author_roles_only: false,
       preferred_journals: [],
@@ -137,7 +141,7 @@ const orNull = (s: string) => (s.trim() ? s.trim() : null);
 
 export function toApi(f: FormValues): ApiSettings {
   const sources: ApiSettings["sources"] = {};
-  const { preferred_author_roles_only, ...ranking } = f.ranking;
+  const { preferred_author_roles_only, review_preference, ...ranking } = f.ranking;
   for (const { key } of SOURCES) {
     sources[key] = { enabled: f.sources[key].enabled, query: orNull(f.sources[key].query) };
   }
@@ -150,7 +154,11 @@ export function toApi(f: FormValues): ApiSettings {
     journals: f.journals,
     days_back: f.days_back,
     max_papers: f.max_papers,
-    ranking: preferred_author_roles_only ? { ...ranking, preferred_author_roles_only } : ranking,
+    ranking: {
+      ...ranking,
+      ...(preferred_author_roles_only && { preferred_author_roles_only }),
+      ...(review_preference !== "neutral" && { review_preference }),
+    },
     delivery: { ...f.delivery },
     paused: f.paused,
   };

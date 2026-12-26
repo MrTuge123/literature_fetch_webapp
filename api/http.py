@@ -12,7 +12,7 @@ ever read or change that user's own items.
     POST   /me/preview             search with their settings now: counts + 5 titles, no LLM ranking
     POST   /me/test-delivery       a short test message to their chats (3 a day)
     GET    /me/digests             papers they were sent, newest first
-    POST   /me/history/export      one page of sent papers for a research history export
+    POST   /me/history/export      one page of delivered or ranked papers for export
     GET    /me/graph?date=Y-M-D    how that digest's papers link to earlier ones (default: the latest)
     DELETE /me                     delete their account and everything stored for it
     GET    /admin/invites          list invite codes                       admins only

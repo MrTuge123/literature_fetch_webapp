@@ -37,6 +37,7 @@ export function profileFields(profile: SelectedHistory["data"]["profile"]) {
   item("Preferred authors", ranking.preferred_authors.join(", "));
   if (ranking.preferred_author_roles_only) item("Author preference", "First, co-first or corresponding authors only");
   item("Preferred journals", ranking.preferred_journals.join(", "));
+  if (ranking.review_preference) item("Literature reviews", ranking.review_preference);
   item("Keywords", ranking.key_words.join(", "));
   item("Minimum scores", `Relevance ${ranking.min_relevance}/10, author h-index ${ranking.min_author_h_index}, journal citedness ${ranking.min_journal_citedness}`);
   return fields;

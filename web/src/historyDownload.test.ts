@@ -144,6 +144,46 @@ it.each([["json", "json", "application/json"], ["markdown", "md", "text/markdown
   },
 );
 
+it("downloads ranked papers as UTF-8 JSONL with one line per record, even without deliveries", async () => {
+  const { create, anchor } = browser();
+  const page = {
+    schema_version: 1, view: "ranked", export_date: "2026-10-31",
+    range: { preset: "month", start: "2026-10-02", end: "2026-10-31" },
+  };
+  const cursor = { after: "HIST#1", as_of: page.export_date, scope: "ranked" };
+  const first = { first_seen: "2026-10-10", rank: 1, posted_at: null, title: "β 研究", abstract: "a\nb", score: 0 };
+  const second = { ...first, title: "A second paper", rank: 2, summary: null };
+  vi.mocked(api).mockResolvedValueOnce({ ...page, records: [], next_cursor: cursor })
+    .mockResolvedValueOnce({ ...page, records: [second], next_cursor: { ...cursor, after: "HIST#2" } })
+    .mockResolvedValueOnce({ ...page, records: [first], next_cursor: null });
+  const name = await downloadHistory("month", "jsonl");
+  expect(name).toBe("litfetch-ranked-month-2026-10-31.jsonl");
+  expect(anchor.download).toBe(name);
+  expect(api).toHaveBeenNthCalledWith(2, "POST", "/me/history/export",
+    { view: "ranked", range: "month", cursor }, undefined);
+  const file = create.mock.calls[0][0] as File;
+  expect(file.type).toBe("application/x-ndjson;charset=utf-8");
+  const lines = (await file.text()).split("\n");
+  expect(lines.pop()).toBe("");
+  expect(lines.map(line => JSON.parse(line))).toEqual([first, second]);
+});
+
+it("never downloads empty, partial or delivered-only data as ranked JSONL", async () => {
+  const { create } = browser();
+  const page = {
+    schema_version: 1, view: "ranked", export_date: "2026-10-31", records: [], next_cursor: null,
+    range: { preset: "all", start: null, end: "2026-10-31" },
+  };
+  vi.mocked(api).mockResolvedValueOnce(page);
+  expect(await downloadHistory("all", "jsonl")).toBeNull();
+  vi.mocked(api).mockResolvedValueOnce({ ...page, view: undefined });
+  await expect(downloadHistory("all", "jsonl")).rejects.toThrow("restart");
+  vi.mocked(api).mockResolvedValueOnce({ ...page, records: [{ rank: 1 }], next_cursor: { after: "HIST#1" } })
+    .mockRejectedValueOnce(new Error("offline"));
+  await expect(downloadHistory("all", "jsonl")).rejects.toThrow("offline");
+  expect(create).not.toHaveBeenCalled();
+});
+
 it("propagates retrieval errors without starting a download", async () => {
   const { create } = browser();
   vi.mocked(api).mockRejectedValueOnce(new Error("offline"));

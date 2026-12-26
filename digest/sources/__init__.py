@@ -10,7 +10,7 @@ import datetime as dt
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 
-from digest import paper, query
+from digest import paper, query, ranking
 from digest.sources import arxiv, europepmc, openalex, pubmed, semantic_scholar
 
 # Key under sources: in config -> module. Order = merge priority: when several sources have
@@ -108,6 +108,8 @@ def search_all(sub):
     whitelist = {paper.norm_title(j) for j in sub.get("journals") or []}
     if whitelist:
         papers = [p for p in papers if _journal_ok(p, whitelist)]
+    # Apply after merging so a review tag from any source also works in Preview.
+    papers = [p for p in papers if not ranking.excluded_review(p, sub.get("ranking", {}))]
     return papers, report
 
 

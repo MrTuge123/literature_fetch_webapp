@@ -117,14 +117,20 @@ class DynamoStore:
         """One record per paper, oldest first (by first_seen, like the file's order)."""
         return sorted(self._history(sid).values(), key=lambda r: r.get("first_seen") or "")
 
-    def posted_page(self, sid, start, end, after=None):
+    def history_page(self, sid, start, end, after=None, *, ranked=False):
         """One bounded Query. HIST# is keyed by paper, so filtering can leave an empty
         page with a continuation. Never accept a partition key from the caller."""
         pk = _pk(sid)
         options = {"ExclusiveStartKey": {"PK": pk, "SK": after}} if after else {}
+        # Only the ranked export includes candidates which were never delivered.
+        field = Attr("record.last_seen" if ranked else "record.posted_at")
+        selected = field.between(start or "0001-01-01", end)
+        if ranked and start is None:
+            # Keep legacy records without a ranking date in the all-history export.
+            selected = selected | field.not_exists() | field.eq(None)
         page = self.table.query(
             KeyConditionExpression=Key("PK").eq(pk) & Key("SK").begins_with("HIST#"),
-            FilterExpression=Attr("record.posted_at").between(start or "0001-01-01", end),
+            FilterExpression=selected,
             Limit=100,
             **options,
         )

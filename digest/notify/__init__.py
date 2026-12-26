@@ -51,7 +51,8 @@ def post(top, sub, dry_run=False, context=None):
         if outputs[key].get("chinese_summary"):
             papers, ctx = top, context
         else:
-            papers, ctx = [{**p, "summary_zh": None} for p in top], {**context, "overview_zh": None}
+            papers = [{**p, "summary_zh": None, "takeaway_zh": None} for p in top]
+            ctx = {**context, "overview_zh": None}
         messages = chat.build(papers, sub, ctx)
         preview = getattr(chat, "preview", str)
         try:

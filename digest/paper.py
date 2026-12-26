@@ -8,6 +8,16 @@ import re
 
 ARXIV_DOI_PREFIX = "10.48550/arxiv."          # DataCite DOIs arXiv gives every preprint
 MIN_TITLE_KEY = 30                            # shorter titles are too generic to match papers on
+REVIEW_TYPES = {"review", "systematicreview", "scopingreview", "metaanalysis", "networkmetaanalysis"}
+
+
+def has_review_type(types):
+    """Match whole API labels only. MetaAnalysis and Meta-Analysis mean the same thing.
+    A missing label leaves the paper untagged, as do peer reviews and book reviews."""
+    if isinstance(types, str):
+        types = types.split(";")
+    return any(re.sub(r"[\s_-]+", "", label.casefold()) in REVIEW_TYPES
+               for label in types or () if isinstance(label, str))
 
 
 def norm_doi(doi):
@@ -39,7 +49,7 @@ def norm_title(title):
 
 
 def new(source, title, abstract="", authors=(), journal="", doi=None, pmid=None, arxiv_id=None,
-        openalex_id=None, url=None, keywords=(), co_first=(), preprint=False):
+        openalex_id=None, url=None, keywords=(), co_first=(), preprint=False, publication_types=()):
     """A paper record. `source` is the display name of the source that found it."""
     arxiv_id = norm_arxiv(arxiv_id)
     doi = norm_doi(doi)
@@ -59,6 +69,7 @@ def new(source, title, abstract="", authors=(), journal="", doi=None, pmid=None,
         "keywords": [k for k in keywords if k],
         "co_first": list(co_first),           # [(position, last name)], PubMed only
         "preprint": bool(preprint),
+        "review_tagged": has_review_type(publication_types),
     }
 
 
@@ -115,6 +126,8 @@ def links(p):
 def _absorb(a, b):
     """Fill gaps in a with b's details. A published version (b) replaces a preprint (a)."""
     a["sources"] += [s for s in b["sources"] if s not in a["sources"]]
+    if b.get("review_tagged"):
+        a["review_tagged"] = True
     if a["preprint"] and not b["preprint"]:
         a["preprint"] = False
         a["journal"] = b["journal"] or a["journal"]

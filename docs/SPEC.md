@@ -82,7 +82,7 @@ One Lambda (`api`) behind an HTTP API serves every route. It uses AWS Lambda Pow
 | POST | `/me/preview` | Run the query only, return match count + 5 titles | No LLM calls; 25 s limit |
 | POST | `/me/test-delivery` | Send a short test message | Rate limit: 3 a day |
 | GET | `/me/digests` | List past digests, newest first | Latest 20 delivery dates |
-| POST | `/me/history/export` | Read one page of sent papers for export | Cognito JWT required. See the history export contract below. |
+| POST | `/me/history/export` | Read one page of delivered or ranked papers for export | Cognito JWT required. See the history export contract below. |
 | GET | `/me/graph?date=` | How one digest's papers link to earlier ones (shared references) | Reads history only; no OpenAlex or LLM calls |
 | DELETE | `/me` | Delete account and all items |  |
 | POST | `/admin/invites/send` | Admin only. Email one single-use link per request. The Admin page previews up to 20 recipients and retries failed sends with the same code. |
@@ -94,8 +94,8 @@ One Lambda (`api`) behind an HTTP API serves every route. It uses AWS Lambda Pow
 
 ### History export contract (v1)
 
-Call `loadResearchHistory(range)` in `web/src/historyExport.ts` to obtain the canonical
-`ResearchHistory` object in memory. All renderers should use this object. Its
+For Markdown, JSON and PDF, call `loadResearchHistory(range)` in `web/src/historyExport.ts`
+to obtain the canonical `ResearchHistory` object in memory. Its
 `schema_version` is 1. The UTC `export_date` and inclusive `range` come from the first
 page. The presets `week`, `month` and `three_months` cover 7, 30 and 90 dates
 including today. `all` has a null start date. The filter uses delivery date, not
@@ -125,6 +125,21 @@ sorts by paper ID, so even a short range reads the user's history partition unde
 `HIST#`. Extra bylines and dates enlarge delivered records. Export makes no external
 academic or LLM requests and creates no server-side files.
 
+#### Ranked paper export (JSONL)
+
+Send `{"range":"all","view":"ranked"}` to the same endpoint to include papers
+that were ranked but never sent. Keep the view and range fixed across pages.
+The default view is `delivered`. Cursors are scoped to user, view, end date and range.
+Ranked pages skip the profile read and include the stored abstracts, which can
+increase response size. They use the same table and Lambda with no new AWS resources.
+
+The same 7, 30 and 90 day presets apply to `last_seen` in UTC. All history also
+includes legacy rows without a ranking date. The store keeps one merged record
+per paper. A null `posted_at` means the paper was never delivered.
+The browser sorts by `first_seen` and rank, then writes one JSON object per line
+in UTF-8 with a final newline. The 25 fields in `api/history_export.py`'s
+`RANKED_FIELDS` are fixed. The file contains no profile, graph or page metadata.
+
 #### Research relationships
 
 The browser builds `graph.nodes` and `graph.edges` after resolving publication aliases
@@ -150,8 +165,9 @@ graph's link limits or add candidates from outside the export.
 #### History files
 
 Use `downloadHistory(range, format, content)` from `web/src/historyDownload.ts` to
-retrieve all pages and start a browser download. Formats are `markdown`, `json` and `pdf`.
-To generate several files from the same data, use `historyFile(history, format, content)`
+retrieve all pages and start a browser download. Choose `jsonl` for ranked papers,
+or `markdown`, `json` and `pdf` for deliveries.
+To generate several files from the same delivery data, use `historyFile(history, format, content)`
 and pass the resulting File to `saveHistoryFile`. The browser releases the
 temporary object URL after download initiation. Retrieval and generation errors
 propagate to the caller before any file is offered.
@@ -237,12 +253,14 @@ A React + Vite single-page app, built to static files in S3 and served through C
 | Landing | `/` | What it does, Sign in, Sign up with invite code |
 | Sign up / sign in | `/login` | Email + password, email verification code, invite code |
 | Preferences | `/settings` | The form below, Save, Preview, Send test |
-| Past digests | `/digests` | Read digests by date and export history in Markdown, JSON or PDF |
+| Past digests | `/digests` | Export digests as Markdown, JSON or PDF, or all ranked papers as JSONL |
 | Account | `/account` | Pause digests, delete account |
 | Admin | `/admin` | Create invite codes (admins only) |
 
 **Export History** opens a dialog on Past digests. It defaults to Markdown,
-the past 30 days and all seven content options. Choices stay in memory while
+the past 30 days and all seven content options. With no deliveries, the dialog
+defaults to JSONL. This format uses a fixed schema instead of content options.
+Choices stay in memory while
 the page is open. All history includes deliveries beyond the 20 dates displayed.
 A range with no deliveries offers a chance to change the range without saving an
 empty file. Cancel, Escape and closing the dialog stop pending requests and
@@ -253,10 +271,23 @@ prevent the file from downloading. A failed export can be retried in place.
 1. **Topic:** a choice between a plain-English topic or an advanced boolean query, plus an optional interest sentence
 2. **Sources:** checkboxes for PubMed (always on), Europe PMC, OpenAlex, Semantic Scholar, arXiv
 3. **Filters:** journals (tag input), days back (1–30), max papers (1–10)
-4. **Ranking:** preferred authors, preferred journals, key words (tag inputs), minimum relevance (0–10 slider), minimum author h-index. An optional checkbox limits the preferred-author score boost to first, co-first, or confirmed corresponding authors.
+4. **Ranking:** preferred authors, preferred journals, key words (tag inputs), literature reviews, minimum relevance (0–10 slider), minimum author h-index. An optional checkbox limits the preferred-author score boost to first, co-first, or confirmed corresponding authors.
 5. **Delivery:** Slack (webhook URL, write-only) and / or email; Chinese summary toggle per channel
 
 Built with React Hook Form + Zod for client-side checks; the server re-checks with Pydantic.
+
+The **Literature reviews** control saves `ranking.review_preference`. Neutral is the
+default for existing and new users. Less and More multiply only the relevance
+component by 0.8 and 1.2, respectively, before ranking and checking the minimum.
+The adjusted value can exceed 10. Cached and displayed AI scores stay on the
+original 0–10 scale. Unscored papers receive no adjustment. None excludes tagged
+reviews even for preferred authors or journals, before scoring or summarization.
+
+Reviews, systematic and scoping reviews, meta-analyses and network meta-analyses
+are identified from PubMed, Europe PMC, Semantic Scholar and OpenAlex publication
+types. One matching label on a merged paper suffices. Papers without a matching
+label, including arXiv-only entries, are unchanged. Preview applies None using
+search metadata. The weekly job also checks the existing OpenAlex enrichment.
 
 ## Digest pipeline refactor
 

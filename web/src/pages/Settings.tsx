@@ -7,7 +7,14 @@ import { api, ApiError, errorText, type Me, type PreviewResult, type TestResult 
 import { useAuth } from "../auth";
 import TagInput from "../components/TagInput";
 import { Alert, Loading, Section } from "../components/ui";
-import { SOURCES, formSchema, fromApi, toApi, type ApiSettings, type FormValues } from "../settings";
+import { REVIEW_PREFERENCES, SOURCES, formSchema, fromApi, toApi, type ApiSettings, type FormValues } from "../settings";
+
+const reviewHints = {
+  none: "Exclude labeled reviews, even from preferred authors and journals.",
+  less: "Multiply relevance by 0.8 for labeled reviews before ranking and checking the minimum.",
+  neutral: "Use the original relevance score for all papers.",
+  more: "Multiply relevance by 1.2 for labeled reviews before ranking and checking the minimum.",
+};
 
 export default function Settings() {
   const { me, meError } = useAuth();
@@ -37,6 +44,7 @@ function SettingsForm({ me }: { me: Me }) {
 
   const mode = watch("mode");
   const minRelevance = watch("ranking.min_relevance");
+  const reviews = watch("ranking.review_preference");
 
   function fail(e: unknown) {
     const fields = e && typeof e === "object" && "fields" in e ? (e as { fields: string[] }).fields : [];
@@ -262,7 +270,7 @@ function SettingsForm({ me }: { me: Me }) {
         </div>
       </Section>
 
-      <Section title="Ranking" hint="Papers matching these get a boost.">
+      <Section title="Ranking" hint="Choose which papers to prioritize and set minimum scores.">
         {(
           [
             ["preferred_authors", "Preferred authors", "e.g. Regev A"],
@@ -283,6 +291,21 @@ function SettingsForm({ me }: { me: Me }) {
             )}
           </div>
         ))}
+        <fieldset aria-describedby="reviews-hint">
+          <legend className="label">Literature reviews</legend>
+          <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
+            {REVIEW_PREFERENCES.map(value => (
+              <label key={value} className="cursor-pointer">
+                <input type="radio" value={value} className="peer sr-only" {...register("ranking.review_preference")} />
+                <span className="block rounded-md border border-slate-300 py-2 text-center text-sm font-medium text-slate-700 hover:bg-slate-50 peer-checked:border-indigo-600 peer-checked:bg-indigo-50 peer-checked:text-indigo-700 peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500 peer-focus-visible:ring-offset-2">
+                  {value[0].toUpperCase() + value.slice(1)}
+                </span>
+              </label>
+            ))}
+          </div>
+          <p className="hint" id="reviews-hint">{reviewHints[reviews]} Only source labels are used.</p>
+          {err(errors.ranking?.review_preference?.message)}
+        </fieldset>
         <div>
           <label className="label" htmlFor="min_relevance">Minimum relevance: {Number.isNaN(minRelevance) ? 0 : minRelevance} / 10</label>
           {/* A Controller, not register(): a range input with no value attribute shows its midpoint (5),
@@ -294,7 +317,7 @@ function SettingsForm({ me }: { me: Me }) {
                 value={Number.isFinite(field.value) ? field.value : 0}
                 onChange={(e) => field.onChange(e.target.valueAsNumber)} />
             )} />
-          <p className="hint">Papers the AI model scores below this are left out. 0 keeps everything.</p>
+          <p className="hint">Set to 0 to turn off the relevance threshold. Preferred authors and journals bypass this threshold.</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <div>

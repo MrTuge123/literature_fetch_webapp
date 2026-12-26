@@ -45,8 +45,10 @@ export type ResearchHistory = {
 };
 
 type Row = Omit<Entry, "publication_id"> & { date: string; publication: Omit<Publication, "id"> };
-type Page = Omit<ResearchHistory, "publications" | "digests" | "graph"> & {
-  records: Row[];
+type Page<T> = Pick<ResearchHistory, "schema_version" | "export_date" | "range"> & {
+  view?: "delivered" | "ranked";
+  profile?: Profile | null;
+  records: T[];
   next_cursor: { after: string; as_of: string; scope: string } | null;
 };
 
@@ -107,15 +109,17 @@ function assemble(rows: Row[]): Pick<ResearchHistory, "publications" | "digests"
   };
 }
 
-export async function loadResearchHistory(range: HistoryRange, signal?: AbortSignal): Promise<ResearchHistory> {
-  const rows: Row[] = [];
-  let cursor: Page["next_cursor"] = null;
-  let first: Page | undefined;
+async function loadPages<T>(range: HistoryRange, view: "delivered" | "ranked", signal?: AbortSignal) {
+  const rows: T[] = [];
+  let cursor: Page<T>["next_cursor"] = null;
+  let first: Page<T> | undefined;
   do {
     signal?.throwIfAborted();
-    const page: Page = await api<Page>("POST", "/me/history/export", { range, cursor }, signal);
+    const body = view === "ranked" ? { range, cursor, view } : { range, cursor };
+    const page: Page<T> = await api<Page<T>>("POST", "/me/history/export", body, signal);
     signal?.throwIfAborted();
-    if (page.schema_version !== 1 || page.range.preset !== range || page.next_cursor === undefined ||
+    if ((page.view ?? "delivered") !== view || page.schema_version !== 1 ||
+        page.range.preset !== range || page.next_cursor === undefined ||
         (cursor && cursor.after === page.next_cursor?.after) ||
         (first && first.export_date !== page.export_date)) {
       throw new Error("History export changed during retrieval. Please restart the export.");
@@ -124,8 +128,23 @@ export async function loadResearchHistory(range: HistoryRange, signal?: AbortSig
     rows.push(...page.records);
     cursor = page.next_cursor; // A filtered page can be empty and still have a cursor.
   } while (cursor);
+  return { first, rows };
+}
+
+export async function loadResearchHistory(range: HistoryRange, signal?: AbortSignal): Promise<ResearchHistory> {
+  const { first, rows } = await loadPages<Row>(range, "delivered", signal);
   return {
     schema_version: 1, export_date: first.export_date, range: first.range,
-    profile: first.profile, ...assemble(rows),
+    profile: first.profile ?? null, ...assemble(rows),
   };
+}
+
+// Ranked records are already merged by the store. Preserve all fields and nulls
+// from the API without rebuilding a delivery graph or dropping unsent papers.
+export async function loadRankedHistory(range: HistoryRange, signal?: AbortSignal) {
+  type RankedRow = { first_seen: string | null; rank: number | null };
+  const { first, rows } = await loadPages<RankedRow>(range, "ranked", signal);
+  rows.sort((a, b) => (a.first_seen ?? "").localeCompare(b.first_seen ?? "") ||
+    (a.rank ?? Infinity) - (b.rank ?? Infinity));
+  return { date: first.export_date, rows };
 }

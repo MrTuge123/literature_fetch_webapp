@@ -75,6 +75,7 @@ def fetch_details(pmids):
             abstract=" ".join("".join(a.itertext()) for a in art.findall(".//AbstractText")),
             authors=[f"{a.findtext('ForeName', '')} {a.findtext('LastName', '')}".strip() for a in authors],
             co_first=co_first_authors(authors),
+            publication_types=[pt.text for pt in art.findall(".//Article/PublicationTypeList/PublicationType")],
             keywords=["".join(k.itertext()).strip() for k in art.findall(".//KeywordList/Keyword")],
         ))
     return papers

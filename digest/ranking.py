@@ -47,13 +47,21 @@ def journal_citedness(p):
     return p["source"]["citedness"] if p.get("source") else 0
 
 
-def relevance(p):
-    """Kimi's 0-10 relevance as 0-1, or None if the paper wasn't scored (see digest/relevance.py)."""
-    return None if p.get("relevance") is None else p["relevance"] / 10
+def excluded_review(p, rank):
+    return rank.get("review_preference") == "none" and p.get("review_tagged", False)
+
+
+def adjusted_relevance(p, rank):
+    """Keep the raw 0–10 score intact for caching and display. A boosted 10 counts as 12."""
+    raw = p.get("relevance")
+    if raw is None or not p.get("review_tagged"):
+        return raw
+    factor = {"less": 0.8, "more": 1.2}.get(rank.get("review_preference"), 1)
+    return raw * factor
 
 
 def score(p, rank):
-    """Weighted mix of relevance, author and journal scores (0-1), plus keyword credit.
+    """Weighted mix of adjusted relevance, author and journal scores, plus keyword credit.
     A paper without a relevance score is scored on author and journal alone."""
     wa, wj = rank.get("author_weight", 0.6), rank.get("journal_weight", 0.4)
     if p.get("oa_matched"):
@@ -68,8 +76,9 @@ def score(p, rank):
     if is_preferred_journal(p, rank):
         j = 1.0
     parts = [(wa, a), (wj, j)]
-    if relevance(p) is not None:
-        parts.append((rank.get("relevance_weight", 1.0), relevance(p)))
+    rel = adjusted_relevance(p, rank)
+    if rel is not None:
+        parts.append((rank.get("relevance_weight", 1.0), rel / 10))
     total = sum(w for w, _ in parts)
     mix = sum(w * v for w, v in parts) / total if total else 0
     credit = rank.get("keyword_credit", 0.1) * len(p["keyword_hits"])
@@ -77,9 +86,12 @@ def score(p, rank):
 
 
 def passes_filters(p, rank):
+    if excluded_review(p, rank):
+        return False
     if is_preferred_author(p, rank) or is_preferred_journal(p, rank):
         return True
-    if p.get("relevance") is not None and p["relevance"] < rank.get("min_relevance", 0):
+    rel = adjusted_relevance(p, rank)
+    if rel is not None and rel < rank.get("min_relevance", 0):
         return False
     if p["score"] < rank.get("min_score", 0):
         return False
@@ -115,5 +127,5 @@ def print_ranking(papers):
         rel = "-" if p.get("relevance") is None else p["relevance"]
         print(f"{p['score']:>5.2f}  {rel:>3}  {author_h(p):>4}  {role:<22}  {jrnl:>5}  "
               f"{len(p['keyword_hits']):>2}  {flag:<4}  {found:<14}  {p['title'][:60]}{tag}")
-    print("(rel: Kimi's 0-10 relevance to the subscriber's interest, - = not scored)")
+    print("(rel: raw 0-10 relevance before review adjustments, - = not scored)")
     print("(found in: PM PubMed, EP Europe PMC, OA OpenAlex, S2 Semantic Scholar, AX arXiv)\n")

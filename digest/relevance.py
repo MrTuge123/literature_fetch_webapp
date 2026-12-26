@@ -20,7 +20,6 @@ SYSTEM = ("You screen newly published papers for a research group. From each pap
 SCALE = ("Score each paper from 0 to 10: 9-10 squarely on the interest (its topic and approach); "
          "6-8 clearly related, worth their time; 3-5 same broad field but a different focus; "
          "0-2 off topic.")
-ABSTRACT_CHARS = 1500           # enough to judge the subject; keeps big batches cheap
 _cache = {}                     # (paper key, stamp) -> score (shared by subscribers judged the same way)
 
 
@@ -102,7 +101,7 @@ def _score_or_split(batch, readers, model, thinking, tag):
 
 
 def _score_batch(batch, readers, model, thinking, tag):
-    items = [f"[{i}] {p['title']}\n{(p['abstract'] or '(no abstract)')[:ABSTRACT_CHARS]}"
+    items = [f"[{i}] {p['title']}\n{p['abstract'] or '(no abstract)'}"
              for i, p in enumerate(batch, 1)]
     reply = llm.ask_json(
         SYSTEM,

@@ -205,6 +205,8 @@ def enrich(papers):
         ]
         if w.get("type") == "preprint":
             p["preprint"] = True
+        if _paper.has_review_type(w.get("type")):
+            p["review_tagged"] = True
         if not p["keywords"]:
             p["keywords"] = [k.get("display_name") for k in w.get("keywords") or [] if k.get("display_name")]
 

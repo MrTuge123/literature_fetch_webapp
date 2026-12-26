@@ -143,6 +143,18 @@ def test_author_boost_recognizes_co_first_and_confirmed_corresponding_roles(monk
     assert [p["score"] for p in papers] == [1, 1, 0]
 
 
+def test_exclude_reviews_before_scoring_even_if_only_enrichment_identified_them(world, monkeypatch):
+    def tag_reviews(papers):
+        for p in papers:
+            p["review_tagged"] = True
+
+    monkeypatch.setattr(openalex, "enrich", tag_reviews)
+    sub = prefs().to_sub()
+    sub["ranking"].update(review_preference="none", preferred_journals=[A["journal"]])
+    assert run_subscriber(sub, FakeStore(), FakeSecrets()) == []
+    assert world["llm_batches"] == [] and world["slack"] == []
+
+
 def test_nothing_new_means_no_llm_calls_and_no_post(world):
     store = FakeStore(seen={"10.1/a", "10.1/b", "10.1/c"})
     assert run_subscriber(prefs(), store, FakeSecrets()) == []

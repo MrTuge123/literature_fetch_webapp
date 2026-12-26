@@ -27,9 +27,9 @@ export default function Digests() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">Past digests</h1>
-        <ExportHistory disabled={!digests.length} />
+        <ExportHistory hasDeliveries={digests.length > 0} />
       </div>
-      {!digests.length && <p className="text-sm text-slate-500">No digests yet: your first one arrives on the next weekly run.</p>}
+      {!digests.length && <p className="text-sm text-slate-500">No digests delivered yet. If papers have been ranked, you can export them as JSONL.</p>}
       {digests.map((d, i) => (
         <details
           key={d.date}

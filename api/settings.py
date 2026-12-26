@@ -16,7 +16,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from digest import config
-from digest.prefs import SOURCE_KEYS, Preferences
+from digest.prefs import SOURCE_KEYS, Preferences, ReviewPreference
 
 Words = list[str]
 
@@ -37,6 +37,7 @@ class SourceChoice(_Strict):
 
 
 class RankingChoice(_Strict):
+    review_preference: ReviewPreference = "neutral"
     preferred_authors: Words = []
     preferred_author_roles_only: bool = False
     preferred_journals: Words = []

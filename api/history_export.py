@@ -12,6 +12,13 @@ from digest import paper
 
 DAYS = {"week": 7, "month": 30, "three_months": 90, "all": None}
 
+# Fixed JSONL schema. Do not expose arbitrary storage fields or future additions.
+RANKED_FIELDS = (
+    "title", "score", "relevance", "relevance_for", "rank", "posted_at", "first_seen", "last_seen",
+    "journal", "journal_citedness", "preprint", "top_author", "key_authors", "keyword_hits", "keywords",
+    "summary", "abstract", "link", "pmid", "doi", "arxiv_id", "openalex_id", "references", "sources", "ids",
+)
+
 
 class Cursor(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -30,7 +37,18 @@ class Cursor(BaseModel):
 class ExportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     range: Literal["week", "month", "three_months", "all"]
+    view: Literal["delivered", "ranked"] = "delivered"
     cursor: Cursor | None = None
+
+
+def _ranked_row(record):
+    def author(a):
+        return {key: a.get(key) for key in ("id", "name", "h", "role")}
+
+    row = {key: record.get(key) for key in RANKED_FIELDS}
+    row["top_author"] = author(record["top_author"]) if record.get("top_author") else None
+    row["key_authors"] = [author(a) for a in record.get("key_authors") or []]
+    return row
 
 
 def _profile(prefs):
@@ -99,16 +117,23 @@ def read_page(store, sid, request: ExportRequest):
     end = cursor.as_of if cursor else today
     # Catch accidental continuation after a sign-in or range change. This is
     # not authorization: every Query is scoped independently to the JWT sub.
-    scope = hashlib.sha256(f"{sid}:{request.range}:{end}".encode()).hexdigest()
+    ranked = request.view == "ranked"
+    scope = hashlib.sha256(f"{sid}:{request.range}:{end}:{request.view}".encode()).hexdigest()
     if cursor and (cursor.scope != scope or end > today):
         raise InvalidCursor("restart the history export with a new cursor")
     days = DAYS[request.range]
     start = (end - timedelta(days=days - 1)).isoformat() if days else None
-    records, after = store.posted_page(sid, start, end.isoformat(), cursor.after if cursor else None)
-    return {
+    records, after = store.history_page(sid, start, end.isoformat(), cursor.after if cursor else None,
+                                        ranked=ranked)
+    page = {
         "schema_version": 1, "export_date": end.isoformat(),
         "range": {"preset": request.range, "start": start, "end": end.isoformat()},
+        "next_cursor": {"after": after, "as_of": end.isoformat(), "scope": scope} if after else None,
+    }
+    if ranked:
+        return {**page, "view": "ranked", "records": [_ranked_row(record) for _, record in records]}
+    return {
+        **page,
         "profile": _profile(store.load_preferences(sid)) if not cursor else None,
         "records": [_row(key, record) for key, record in records],
-        "next_cursor": {"after": after, "as_of": end.isoformat(), "scope": scope} if after else None,
     }
