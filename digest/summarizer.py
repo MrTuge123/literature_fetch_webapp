@@ -101,7 +101,8 @@ def _summary_pair(value, *, chinese=False):
         text = re.sub(r"^(?:major takeaway|takeaway|introduction|methods?|results?|conclusions?|"
                       r"核心要点|要点|背景|引言|方法|结果|结论)\s*[:：]\s*", "", text, flags=re.I)
         text = " ".join(text.split())
-        if not text:
+        # Retry clear multi-sentence fields without splitting decimal numbers or initials.
+        if not text or re.search(r"[。！？!?]\s*\w|[a-z]{2,}\.\s+[A-Z][a-z]", text):
             return None
         if text[-1] not in ".?!。？！":
             text += "。" if chinese else "."
@@ -135,10 +136,8 @@ def _landscape(papers, pool, sub):
 # ---------- English: batched ----------
 
 def summarize_all(papers, model, sub=None, pool=None):
-    """Set p["summary"] on every paper and return the digest's overview: None for a single paper
-    (its own summary says it all) or if Kimi fails (the digest then goes out without it).
-    pool: every ranked candidate (best first), so the overview can describe the wider literature.
-    Normally one Kimi call; papers it misses are summarized one call each."""
+    """Set each takeaway and summary, returning the overview for multi-paper digests.
+    The wider candidate pool provides context for the overview only."""
     want_overview = len(papers) >= 2
     todo = []
     for p in papers:
@@ -157,7 +156,7 @@ def summarize_all(papers, model, sub=None, pool=None):
         try:
             text = _summarize_batch(papers, todo, model, sub, want_overview, pool)
         except (llm.RateLimited, OpenAIError, ValueError) as e:
-            print(f"  Batched summaries failed ({e}); summarizing one paper at a time.")
+            print(f"  Batched summaries failed ({type(e).__name__}); summarizing one paper at a time.")
     for p in todo:
         if p["summary"] is None:
             p["summary"] = summarize(p, model, sub)
