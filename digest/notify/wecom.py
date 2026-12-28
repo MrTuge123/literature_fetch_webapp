@@ -2,8 +2,8 @@
 import requests
 
 from digest import paper, usage
-from digest.notify.format import (CONNECTIONS_TITLE, ZH_LABEL, connection_lines, date_range, digest_title,
-                                  impact_line, review_label, stats_line, takeaway_lines)
+from digest.notify.format import (CONNECTIONS_TITLE, DATA_LABEL, ZH_LABEL, connection_lines, date_range,
+                                  digest_title, impact_line, review_label, stats_line, takeaway_lines)
 
 NAME = "WeCom"
 MAX_BYTES = 4096                        # WeCom rejects longer markdown messages
@@ -23,8 +23,11 @@ def build(top, sub, context=None):
         takeaway = "".join(f"{line}\n" for line in takeaway_lines(p))
         title = p["title"].replace("[", "").replace("]", "")   # brackets would break the [title](url) link
         zh = f"\n{ZH_LABEL}{p['summary_zh']}" if p.get("summary_zh") else ""
+        data = " · ".join(f"[{t.replace('[', '').replace(']', '')}]({u})" for t, u in paper.data_links(p))
+        data = f"{DATA_LABEL}: {data}\n" if data else ""
         blocks.append(f"[{title}]({paper.url(p)})\n"
                       f'<font color="comment">{impact_line(p)} · {review_label(p)}</font>\n'
+                      f"{data}"
                       f"{takeaway}"
                       f"{p['summary']}{zh}")
     if context.get("connections"):

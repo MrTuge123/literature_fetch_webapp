@@ -83,6 +83,7 @@ export type DigestPaper = {
   summary: string | null;
   relevance: number | null;
   rank: number | null;
+  data_links?: { text: string; url: string }[]; // only with the "Show data links" setting on
 };
 export type Digest = { date: string; papers: DigestPaper[] };
 

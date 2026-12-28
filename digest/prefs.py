@@ -39,6 +39,10 @@ class Ranking(_Strict):
     min_score: Number = Field(0, ge=0, le=1)
     min_author_h_index: Number = Field(0, ge=0)
     min_journal_citedness: Number = Field(0, ge=0)
+    # A labeled review's own minimums, replacing the three above for reviews. None = same as articles.
+    review_min_relevance: Number | None = Field(None, ge=0, le=10)
+    review_min_author_h_index: Number | None = Field(None, ge=0)
+    review_min_journal_citedness: Number | None = Field(None, ge=0)
     keep_unmatched: bool = True
     unmatched_score: Number = Field(0.3, ge=0, le=1)
     preprint_journal_score: Number = Field(0.3, ge=0, le=1)
@@ -62,6 +66,7 @@ class WebhookOutput(_Strict):                       # Slack, WeCom
     enabled: bool = False
     webhook_env: str | None = None                  # NAME of the secret holding the URL, never the URL
     chinese_summary: bool = False
+    data_links: bool = False                        # show PubMed's data links (paper.data_links)
 
 
 class EmailOutput(_Strict):
@@ -69,6 +74,7 @@ class EmailOutput(_Strict):
     to: str | list[str] = []
     to_env: str | None = None                       # NAME of a secret with comma-separated addresses
     chinese_summary: bool = False
+    data_links: bool = False
 
 
 class Outputs(_Strict):

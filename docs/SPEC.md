@@ -81,7 +81,7 @@ One Lambda (`api`) behind an HTTP API serves every route. It uses AWS Lambda Pow
 | DELETE | `/me/webhook` | Remove webhook |  |
 | POST | `/me/preview` | Run the query only, return match count + 5 titles | No LLM calls; 25 s limit |
 | POST | `/me/test-delivery` | Send a short test message | Rate limit: 3 a day |
-| GET | `/me/digests` | List past digests, newest first | Latest 20 delivery dates |
+| GET | `/me/digests` | List past digests, newest first | Latest 20 delivery dates; `data_links` per paper when that setting is on |
 | POST | `/me/history/export` | Read one page of delivered or ranked papers for export | Cognito JWT required. See the history export contract below. |
 | GET | `/me/graph?date=` | How one digest's papers link to earlier ones (shared references) | Reads history only; no OpenAlex or LLM calls |
 | DELETE | `/me` | Delete account and all items |  |
@@ -137,7 +137,7 @@ The same 7, 30 and 90 day presets apply to `last_seen` in UTC. All history also
 includes legacy rows without a ranking date. The store keeps one merged record
 per paper. A null `posted_at` means the paper was never delivered.
 The browser sorts by `first_seen` and rank, then writes one JSON object per line
-in UTF-8 with a final newline. The 25 fields in `api/history_export.py`'s
+in UTF-8 with a final newline. The 28 fields in `api/history_export.py`'s
 `RANKED_FIELDS` are fixed. The file contains no profile, graph or page metadata.
 
 #### Research relationships
@@ -272,7 +272,7 @@ prevent the file from downloading. A failed export can be retried in place.
 2. **Sources:** checkboxes for PubMed (always on), Europe PMC, OpenAlex, Semantic Scholar, arXiv
 3. **Filters:** journals (tag input), days back (1–30), max papers (1–10)
 4. **Ranking:** preferred authors, preferred journals, key words (tag inputs), literature reviews, minimum relevance (0–10 slider), minimum author h-index. An optional checkbox limits the preferred-author score boost to first, co-first, or confirmed corresponding authors.
-5. **Delivery:** Slack (webhook URL, write-only) and / or email; Chinese summary toggle per channel
+5. **Delivery:** Slack (webhook URL, write-only) and / or email; Chinese summary toggle per channel; Show data links (off by default)
 
 Built with React Hook Form + Zod for client-side checks; the server re-checks with Pydantic.
 
@@ -283,11 +283,43 @@ The adjusted value can exceed 10. Cached and displayed AI scores stay on the
 original 0–10 scale. Unscored papers receive no adjustment. None excludes tagged
 reviews even for preferred authors or journals, before scoring or summarization.
 
+An **Advanced** section (hidden while None is selected) gives labeled reviews their
+own minimum relevance, author h-index and journal citedness
+(`ranking.review_min_relevance`, `review_min_author_h_index`,
+`review_min_journal_citedness`). A blank box means the same minimum as other papers
+and is not stored; a filled one replaces the article minimum for reviews, so it can be
+stricter or looser. A review's own minimum relevance is checked against the score shown
+(0–10), before Less or More; without one, the adjusted score meets the article minimum
+as above. Preferred authors and journals still bypass all minimums, preprints skip the
+journal minimum, and papers OpenAlex can't match follow `keep_unmatched`. The browser
+sends these only when set, like `review_preference`.
+
 Reviews, systematic and scoping reviews, meta-analyses and network meta-analyses
 are identified from PubMed, Europe PMC, Semantic Scholar and OpenAlex publication
 types. One matching label on a merged paper suffices. Papers without a matching
 label, including arXiv-only entries, are unchanged. Preview applies None using
 search metadata. The weekly job also checks the existing OpenAlex enrichment.
+
+History records keep the label as `review_tagged`, so both export views carry it.
+A label found in any run is kept when records merge. Records saved before the field
+existed have none, and export it as null (unknown).
+
+Records also keep `databanks`, PubMed's data links (its Secondary Source IDs), as
+`[{"bank": "GEO", "ids": ["GSE1"]}]`. They come from the PubMed record the search
+already fetches, so they cost no extra request. `[]` means PubMed lists none, which
+says little: most papers state data availability only in the full text. Null means
+no PubMed record was read: the paper came from another source, or was saved before
+the field existed. A ClinicalTrials.gov entry is a trial registration, not shared data.
+Links found in any run are kept when records merge. The JSON export lists them with
+the links, so excluding links excludes them too.
+
+The **Show data links** setting (`delivery.data_links`, saved as `data_links` on each
+output like `chinese_summary`) adds a "Data links" line under a paper in the digest and
+on Past digests, only for papers that have any. Off by default. The browser sends it only
+when on, like `review_preference`. Each ID is linked by its shape, not by the bank name,
+which PubMed sometimes gets wrong: DOIs (figshare, Dryad, PDB), `NCT` trial numbers, GEO
+series and samples, BioProject, dbGaP studies and SRA runs. Any other ID, and a bank
+with more than 3 IDs, links to the paper's PubMed page, which lists them all.
 
 ## Digest pipeline refactor
 

@@ -7,7 +7,8 @@ To add one: write the module and add it to CHATS.
 
 A paper's p["summary_zh"] and the digest's context["overview_zh"] (Chinese translations) reach
 build() only for chats with chinese_summary: true; for the others they're None, so build() just
-shows them when they're there.
+shows them when they're there. Likewise a paper's p["databanks"] (data links) reaches build() only
+for chats with data_links: true.
 """
 import requests
 
@@ -48,11 +49,12 @@ def post(top, sub, dry_run=False, context=None):
             print(f"Warning: {chat.NAME} is switched on, but {problem}")
             failed.append(chat.NAME)
             continue
-        if outputs[key].get("chinese_summary"):
-            papers, ctx = top, context
-        else:
-            papers = [{**p, "summary_zh": None, "takeaway_zh": None} for p in top]
+        papers, ctx = top, context
+        if not outputs[key].get("chinese_summary"):
+            papers = [{**p, "summary_zh": None, "takeaway_zh": None} for p in papers]
             ctx = {**context, "overview_zh": None}
+        if not outputs[key].get("data_links"):
+            papers = [{**p, "databanks": None} for p in papers]
         messages = chat.build(papers, sub, ctx)
         preview = getattr(chat, "preview", str)
         try:

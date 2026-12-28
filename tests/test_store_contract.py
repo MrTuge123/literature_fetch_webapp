@@ -85,3 +85,26 @@ def test_set_references_fills_in_later_lookups(store):
     store.set_references("lab", {})                           # nothing to do
     (r,) = store.load_history("lab")
     assert r["openalex_id"] == "W123" and r["references"] == ["W1", "W2"]
+
+
+def test_review_label_and_data_links_are_kept_across_runs(store):
+    title = "A systematic review of graph learning for omics data"
+    store.save_history("lab", [make(title, doi="10.1/r", review_tagged=True,
+                                    databanks=[{"bank": "GEO", "ids": ["GSE1"]}])], posted=[])
+    # Found again by a source without the review label, with one more data link.
+    store.save_history("lab", [make(title, doi="10.1/r", databanks=[
+        {"bank": "GEO", "ids": ["GSE1", "GSE2"]}, {"bank": "figshare", "ids": ["10.6084/m9.figshare.1"]}])],
+        posted=[])
+    (r,) = store.load_history("lab")
+    assert r["review_tagged"] is True
+    assert r["databanks"] == [{"bank": "GEO", "ids": ["GSE1", "GSE2"]},
+                              {"bank": "figshare", "ids": ["10.6084/m9.figshare.1"]}]
+
+
+def test_data_links_tell_none_listed_from_not_checked(store):
+    pubmed = make("A PubMed record that lists no databanks at all", doi="10.1/p", databanks=[])
+    other = make("A paper that only another source found for us", doi="10.1/o")
+    store.save_history("lab", [pubmed, other], posted=[])
+    by_doi = {r["doi"]: r for r in store.load_history("lab")}
+    assert by_doi["10.1/p"]["databanks"] == [] and by_doi["10.1/o"]["databanks"] is None
+    assert by_doi["10.1/p"]["review_tagged"] is False

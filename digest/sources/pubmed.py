@@ -51,6 +51,19 @@ def co_first_authors(authors):
     return run
 
 
+def databanks(article):
+    """The data the record links to (PubMed's Secondary Source ID): [{"bank": "GEO", "ids": ["GSE1"]}].
+    [] when it lists none, which says little: most papers state data availability only in the
+    full text. A ClinicalTrials.gov entry is a trial registration, not shared data."""
+    out = []
+    for bank in article.findall(".//DataBankList/DataBank"):
+        name = (bank.findtext("DataBankName") or "").strip()
+        if name:
+            out.append({"bank": name, "ids": [a.text.strip() for a in bank.findall(".//AccessionNumber")
+                                              if a.text and a.text.strip()]})
+    return out
+
+
 def fetch_details(pmids):
     api_key = _key()
     usage.record_call("pubmed")
@@ -77,5 +90,6 @@ def fetch_details(pmids):
             co_first=co_first_authors(authors),
             publication_types=[pt.text for pt in art.findall(".//Article/PublicationTypeList/PublicationType")],
             keywords=["".join(k.itertext()).strip() for k in art.findall(".//KeywordList/Keyword")],
+            databanks=databanks(art),
         ))
     return papers

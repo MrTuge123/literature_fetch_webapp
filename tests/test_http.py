@@ -182,6 +182,21 @@ def test_digests_lists_what_was_sent_newest_first():
     assert call("GET", "/me/digests", claims=BOB)[1]["digests"] == []
 
 
+def test_digests_show_data_links_only_with_the_setting_on():
+    call("PUT", "/me/preferences", SETTINGS)
+    a = paper.new("PubMed", "A paper whose expression data are in GEO", doi="10.1/a", pmid="123",
+                  databanks=[{"bank": "GEO", "ids": ["GSE1"]}])
+    a.update(score=0.5, keyword_hits=[], summary="Short summary.")
+    DynamoStore().save_history("alice-0001", [a], posted=[a])
+    (day,) = call("GET", "/me/digests")[1]["digests"]
+    assert "data_links" not in day["papers"][0]
+    assert call("PUT", "/me/preferences", {**SETTINGS, "delivery": {"email": True, "data_links": True}})[0] == 200
+    assert call("GET", "/me")[1]["settings"]["delivery"]["data_links"] is True
+    (day,) = call("GET", "/me/digests")[1]["digests"]
+    assert day["papers"][0]["data_links"] == [
+        {"text": "GEO GSE1", "url": "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE1"}]
+
+
 def test_graph_links_a_digest_to_earlier_papers():
     def p(title, doi, refs, oa=None):
         x = paper.new("PubMed", title, doi=doi, journal="J", openalex_id=oa)
@@ -315,7 +330,8 @@ def test_ranked_export_preserves_jsonl_schema_and_only_own_papers():
     assert call("POST", EXPORT, request, claims=None)[0] == 401
     assert call("PUT", "/me/preferences", SETTINGS)[0] == 200
     author = {"id": "A1", "name": "Lee", "h": 12, "role": "first"}
-    sent = paper.new("PubMed", "Delivered", doi="10.1/a", authors=["Lee"])
+    sent = paper.new("PubMed", "Delivered", doi="10.1/a", authors=["Lee"], publication_types=["Review"],
+                     databanks=[{"bank": "GEO", "ids": ["GSE1"]}])
     sent.update(score=0.954, relevance=0, summary="Original.\nSecond line.", year=2025,
                 key_authors=[author], top_author={**author, "private": "hidden"})
     candidate = paper.new("PubMed", "Unsent", doi="10.1/b", abstract="完整\nabstract")
@@ -325,12 +341,14 @@ def test_ranked_export_preserves_jsonl_schema_and_only_own_papers():
     assert status == 200 and page["view"] == "ranked" and page["next_cursor"] is None
     assert "profile" not in page and ALICE["email"] not in json.dumps(page)
     delivered, unsent = sorted(page["records"], key=lambda row: row["rank"])
-    fields = ("title score relevance relevance_for rank posted_at first_seen last_seen journal "
-              "journal_citedness preprint top_author key_authors keyword_hits keywords summary "
-              "abstract link pmid doi arxiv_id openalex_id references sources ids").split()
+    fields = ("title score relevance relevance_for rank posted_at first_seen last_seen journal year "
+              "journal_citedness preprint review_tagged databanks top_author key_authors keyword_hits "
+              "keywords summary abstract link pmid doi arxiv_id openalex_id references sources ids").split()
     assert list(delivered) == list(unsent) == fields
+    assert delivered["review_tagged"] is True and delivered["databanks"] == [{"bank": "GEO", "ids": ["GSE1"]}]
+    assert unsent["review_tagged"] is False and unsent["databanks"] is None
     assert delivered["top_author"] == author and delivered["key_authors"] == [author]
-    assert delivered["score"] == 0.954 and delivered["relevance"] == 0
+    assert delivered["score"] == 0.954 and delivered["relevance"] == 0 and delivered["year"] == 2025
     assert delivered["posted_at"] and delivered["summary"] == sent["summary"]
     assert unsent["posted_at"] is None and unsent["summary"] is None
     assert unsent["abstract"] == candidate["abstract"] and unsent["score"] == 0
@@ -367,7 +385,8 @@ def test_history_export_only_includes_own_deliveries_and_research_settings(monke
     assert call("PUT", "/me/webhook", {"url": WEBHOOK})[0] == 200
     settings = {**SETTINGS, "delivery": {"slack": True, "email": True}}
     assert call("PUT", "/me/preferences", settings)[0] == 200
-    sent = paper.new("PubMed", "Published work", authors=["A. Writer"], doi="https://doi.org/10.1/TEST")
+    sent = paper.new("PubMed", "Published work", authors=["A. Writer"], doi="https://doi.org/10.1/TEST",
+                     publication_types=["Systematic Review"], databanks=[{"bank": "Dryad", "ids": ["10.5061/dryad.1"]}])
     sent.update(score=1, summary="Original.\nSecond line.", relevance=0)
     work = {"id": "https://openalex.org/W1", "publication_date": "2025-01-02",
             "publication_year": 2025, "referenced_works": ["https://openalex.org/W2"],
@@ -389,6 +408,7 @@ def test_history_export_only_includes_own_deliveries_and_research_settings(monke
     assert pub["authors"] == ["A. Writer"] and pub["author_coverage"] == "byline"
     assert pub["researchers"] == [{"id": "A1", "name": "Ann Writer"}]
     assert pub["references"] == ["W2"]
+    assert pub["review_tagged"] is True and pub["databanks"] == [{"bank": "Dryad", "ids": ["10.5061/dryad.1"]}]
     other = call("POST", EXPORT, {"range": "all"}, claims=BOB)[1]
     assert other["records"] == [] and other["profile"] is None
 
@@ -409,6 +429,7 @@ def test_export_range_boundaries_and_legacy_fields(dynamo_table, preset, days):
         n for n in (0, 6, 7, 29, 30, 89, 90, 1000) if days is None or n < days]
     assert all(p["authors"] == ["Lee"] and p["author_coverage"] == "key" for p in pubs)
     assert all(p["publication_date"] is None and p["references"] is None for p in pubs)
+    assert all(p["review_tagged"] is None and p["databanks"] is None for p in pubs)   # saved before both
 
 
 def test_export_year_of_weekly_digests(dynamo_table, tmp_path):

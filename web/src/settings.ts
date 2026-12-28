@@ -32,8 +32,12 @@ export type ApiSettings = {
     min_relevance: number;
     min_author_h_index: number;
     min_journal_citedness: number;
+    // Reviews' own minimums (Advanced). Absent or null = same as articles.
+    review_min_relevance?: number | null;
+    review_min_author_h_index?: number | null;
+    review_min_journal_citedness?: number | null;
   };
-  delivery: { slack: boolean; email: boolean; chinese_summary: boolean };
+  delivery: { slack: boolean; email: boolean; chinese_summary: boolean; data_links?: boolean };
   paused: boolean;
 };
 
@@ -44,6 +48,7 @@ const words = (most: number) =>
 const int = (min: number, max: number) =>
   z.number({ error: "enter a number" }).int("whole numbers only").min(min, `at least ${min}`).max(max, `at most ${max}`);
 const source = z.object({ enabled: z.boolean(), query: z.string().max(4000) });
+const citedness = z.number({ error: "enter a number" }).min(0, "at least 0").max(100, "at most 100");
 
 export const formSchema = z
   .object({
@@ -70,9 +75,12 @@ export const formSchema = z
       key_words: words(30),
       min_relevance: int(0, 10),
       min_author_h_index: int(0, 200),
-      min_journal_citedness: z.number({ error: "enter a number" }).min(0, "at least 0").max(100, "at most 100"),
+      min_journal_citedness: citedness,
+      review_min_relevance: int(0, 10).nullable(),
+      review_min_author_h_index: int(0, 200).nullable(),
+      review_min_journal_citedness: citedness.nullable(),
     }),
-    delivery: z.object({ slack: z.boolean(), email: z.boolean(), chinese_summary: z.boolean() }),
+    delivery: z.object({ slack: z.boolean(), email: z.boolean(), chinese_summary: z.boolean(), data_links: z.boolean() }),
     paused: z.boolean(),
   })
   .superRefine((v, ctx) => {
@@ -107,8 +115,11 @@ export function defaultForm(name = ""): FormValues {
       min_relevance: 0,
       min_author_h_index: 0,
       min_journal_citedness: 0,
+      review_min_relevance: null,
+      review_min_author_h_index: null,
+      review_min_journal_citedness: null,
     },
-    delivery: { slack: false, email: true, chinese_summary: false },
+    delivery: { slack: false, email: true, chinese_summary: false, data_links: false },
     paused: false,
   };
 }
@@ -132,7 +143,7 @@ export function fromApi(s: ApiSettings | null, fallbackName = ""): FormValues {
     days_back: s.days_back,
     max_papers: s.max_papers,
     ranking: { ...f.ranking, ...s.ranking },
-    delivery: { ...s.delivery },
+    delivery: { ...f.delivery, ...s.delivery },
     paused: s.paused,
   };
 }
@@ -141,7 +152,10 @@ const orNull = (s: string) => (s.trim() ? s.trim() : null);
 
 export function toApi(f: FormValues): ApiSettings {
   const sources: ApiSettings["sources"] = {};
-  const { preferred_author_roles_only, review_preference, ...ranking } = f.ranking;
+  const { preferred_author_roles_only, review_preference, ...rest } = f.ranking;
+  // Like review_preference, send reviews' own minimums only when set.
+  const ranking = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== null)) as typeof rest;
+  const { data_links, ...delivery } = f.delivery;
   for (const { key } of SOURCES) {
     sources[key] = { enabled: f.sources[key].enabled, query: orNull(f.sources[key].query) };
   }
@@ -159,7 +173,7 @@ export function toApi(f: FormValues): ApiSettings {
       ...(preferred_author_roles_only && { preferred_author_roles_only }),
       ...(review_preference !== "neutral" && { review_preference }),
     },
-    delivery: { ...f.delivery },
+    delivery: { ...delivery, ...(data_links && { data_links }) }, // sent only when on, like review_preference
     paused: f.paused,
   };
 }

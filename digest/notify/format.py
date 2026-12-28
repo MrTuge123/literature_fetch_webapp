@@ -8,6 +8,9 @@ def review_label(p):
     return "Literature Review" if p.get("review_tagged") else "Not tagged as literature review"
 
 
+DATA_LABEL = "Data links"               # paper.data_links, only for chats with data_links: true
+
+
 def takeaway_lines(p):
     lines = []
     if p.get("takeaway"):

@@ -11,10 +11,13 @@ import { REVIEW_PREFERENCES, SOURCES, formSchema, fromApi, toApi, type ApiSettin
 
 const reviewHints = {
   none: "Exclude labeled reviews, even from preferred authors and journals.",
-  less: "Multiply relevance by 0.8 for labeled reviews before ranking and checking the minimum.",
+  less: "Multiply relevance by 0.8 for labeled reviews before ranking and checking the minimum (unless reviews have their own, under Advanced).",
   neutral: "Use the original relevance score for all papers.",
-  more: "Multiply relevance by 1.2 for labeled reviews before ranking and checking the minimum.",
+  more: "Multiply relevance by 1.2 for labeled reviews before ranking and checking the minimum (unless reviews have their own, under Advanced).",
 };
+
+// Reviews' own minimums: an empty box is null, "same as articles".
+const blankToNull = (v: unknown) => (v === "" || v == null ? null : Number(v));
 
 export default function Settings() {
   const { me, meError } = useAuth();
@@ -45,6 +48,10 @@ function SettingsForm({ me }: { me: Me }) {
   const mode = watch("mode");
   const minRelevance = watch("ranking.min_relevance");
   const reviews = watch("ranking.review_preference");
+  const [minHIndex, minCitedness] = watch(["ranking.min_author_h_index", "ranking.min_journal_citedness"]);
+  // Open the Advanced section on load only if reviews already have their own minimums.
+  const savedReviewMinimums = (["review_min_relevance", "review_min_author_h_index", "review_min_journal_citedness"] as const)
+    .some((k) => me.settings?.ranking[k] != null);
 
   function fail(e: unknown) {
     const fields = e && typeof e === "object" && "fields" in e ? (e as { fields: string[] }).fields : [];
@@ -333,6 +340,39 @@ function SettingsForm({ me }: { me: Me }) {
             {err(errors.ranking?.min_journal_citedness?.message)}
           </div>
         </div>
+        {reviews !== "none" && (
+          <details className="rounded-md border border-slate-200 px-3 py-2" open={savedReviewMinimums || undefined}>
+            <summary className="cursor-pointer text-sm font-medium text-slate-700">Advanced: separate minimums for literature reviews</summary>
+            <p className="hint mt-2">
+              Labeled reviews must meet these instead of the minimums above. Leave a box empty to use the same
+              minimum as other papers. Relevance here is the score shown (0–10), before Less or More.
+              Preferred authors and journals still bypass them.
+            </p>
+            <div className="mt-2 grid gap-4 sm:grid-cols-3">
+              <div>
+                <label className="label" htmlFor="review_relevance">Minimum relevance</label>
+                <input id="review_relevance" type="number" min={0} max={10} step={1} className="input"
+                  placeholder={`Same (${Number.isFinite(minRelevance) ? minRelevance : 0})`}
+                  {...register("ranking.review_min_relevance", { setValueAs: blankToNull })} />
+                {err(errors.ranking?.review_min_relevance?.message)}
+              </div>
+              <div>
+                <label className="label" htmlFor="review_h_index">Minimum author h-index</label>
+                <input id="review_h_index" type="number" min={0} max={200} className="input"
+                  placeholder={`Same (${Number.isFinite(minHIndex) ? minHIndex : 0})`}
+                  {...register("ranking.review_min_author_h_index", { setValueAs: blankToNull })} />
+                {err(errors.ranking?.review_min_author_h_index?.message)}
+              </div>
+              <div>
+                <label className="label" htmlFor="review_citedness">Minimum journal citedness</label>
+                <input id="review_citedness" type="number" min={0} max={100} step="0.1" className="input"
+                  placeholder={`Same (${Number.isFinite(minCitedness) ? minCitedness : 0})`}
+                  {...register("ranking.review_min_journal_citedness", { setValueAs: blankToNull })} />
+                {err(errors.ranking?.review_min_journal_citedness?.message)}
+              </div>
+            </div>
+          </details>
+        )}
       </Section>
 
       <Section title="Delivery">
@@ -346,6 +386,15 @@ function SettingsForm({ me }: { me: Me }) {
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" {...register("delivery.chinese_summary")} /> Add a Chinese summary
         </label>
+        <div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" {...register("delivery.data_links")} /> Show data links
+          </label>
+          <p className="ml-6 text-xs text-slate-500">
+            Datasets and trial registrations that PubMed lists for a paper (e.g. GEO, figshare, ClinicalTrials.gov),
+            in your digests and on Past digests. Only papers found through PubMed have them, and most papers list none.
+          </p>
+        </div>
         <Webhook me={me} onRemoved={() => setValue("delivery.slack", false)} />
       </Section>
 

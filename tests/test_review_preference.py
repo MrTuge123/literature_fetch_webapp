@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from digest import openalex, paper, ranking, sources
+from digest import openalex, paper, ranking, relevance, sources
 from digest.sources import europepmc, pubmed, semantic_scholar
 
 
@@ -86,3 +86,38 @@ def test_search_preview_removes_only_tagged_reviews_after_merging(monkeypatch):
     papers, report = sources.search_all(sub)
     assert [p["doi"] for p in papers] == ["10.1/b"]
     assert report == {"PubMed": 2, "Europe PMC": 1}
+
+
+def scored(title, review, rel, h, citedness, **kw):
+    p = paper.new("PubMed", title, publication_types=["Review"] if review else [], **kw)
+    p.update(relevance=rel, oa_matched=True, top_author={"name": "A", "h": h, "role": "first"},
+             source={"name": "J", "citedness": citedness}, keyword_hits=[], score=0.5)
+    return p
+
+
+def test_reviews_meet_their_own_minimums_where_set():
+    rank = {"min_relevance": 5, "min_author_h_index": 10, "min_journal_citedness": 2,
+            "review_min_relevance": 7, "review_min_journal_citedness": 5}      # h-index: same as articles
+    assert ranking.passes_filters(scored("Article", False, 6, 12, 3), rank)       # article minimums only
+    assert not ranking.passes_filters(scored("Review", True, 6, 12, 6), rank)     # relevance 6 < 7
+    assert not ranking.passes_filters(scored("Review", True, 8, 12, 3), rank)     # citedness 3 < 5
+    assert not ranking.passes_filters(scored("Review", True, 8, 9, 6), rank)      # h-index 9 < articles' 10
+    assert ranking.passes_filters(scored("Review", True, 8, 12, 6), rank)
+    looser = {**rank, "review_min_relevance": 2, "review_min_journal_citedness": 1}
+    assert ranking.passes_filters(scored("Review", True, 3, 12, 1.5), looser)     # can be looser than articles
+    preferred = scored("Review", True, 1, 0, 0, authors=["Lee"])
+    assert ranking.passes_filters(preferred, {**rank, "preferred_authors": ["Lee"]})
+    preprint = scored("Review", True, 8, 12, 0, preprint=True)
+    assert ranking.passes_filters(preprint, rank)                                 # no journal to hold to it
+    assert ranking.minimums(scored("Review", True, 8, 12, 6), {}) == {
+        "min_relevance": 0, "min_author_h_index": 0, "min_journal_citedness": 0}
+
+
+def test_a_reviews_own_relevance_minimum_uses_the_score_shown():
+    review = paper.new("PubMed", "Review", publication_types=["Review"])
+    review.update(relevance=8, score=0.5, keyword_hits=[])
+    less = {"review_preference": "less", "min_relevance": 7}
+    assert not ranking.passes_filters(review, less)                               # 8 x 0.8 = 6.4 < 7
+    assert ranking.passes_filters(review, {**less, "review_min_relevance": 7})    # its own minimum: 8 >= 7
+    assert relevance.wanted({"relevance_weight": 0, "review_min_relevance": 6})   # still scored
+    assert not relevance.wanted({"relevance_weight": 0, "review_min_relevance": None})
