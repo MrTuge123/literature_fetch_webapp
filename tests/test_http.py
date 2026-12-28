@@ -182,6 +182,21 @@ def test_digests_lists_what_was_sent_newest_first():
     assert call("GET", "/me/digests", claims=BOB)[1]["digests"] == []
 
 
+def test_digests_show_data_links_only_with_the_setting_on():
+    call("PUT", "/me/preferences", SETTINGS)
+    a = paper.new("PubMed", "A paper whose expression data are in GEO", doi="10.1/a", pmid="123",
+                  databanks=[{"bank": "GEO", "ids": ["GSE1"]}])
+    a.update(score=0.5, keyword_hits=[], summary="Short summary.")
+    DynamoStore().save_history("alice-0001", [a], posted=[a])
+    (day,) = call("GET", "/me/digests")[1]["digests"]
+    assert "data_links" not in day["papers"][0]
+    assert call("PUT", "/me/preferences", {**SETTINGS, "delivery": {"email": True, "data_links": True}})[0] == 200
+    assert call("GET", "/me")[1]["settings"]["delivery"]["data_links"] is True
+    (day,) = call("GET", "/me/digests")[1]["digests"]
+    assert day["papers"][0]["data_links"] == [
+        {"text": "GEO GSE1", "url": "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE1"}]
+
+
 def test_graph_links_a_digest_to_earlier_papers():
     def p(title, doi, refs, oa=None):
         x = paper.new("PubMed", title, doi=doi, journal="J", openalex_id=oa)
@@ -326,14 +341,14 @@ def test_ranked_export_preserves_jsonl_schema_and_only_own_papers():
     assert status == 200 and page["view"] == "ranked" and page["next_cursor"] is None
     assert "profile" not in page and ALICE["email"] not in json.dumps(page)
     delivered, unsent = sorted(page["records"], key=lambda row: row["rank"])
-    fields = ("title score relevance relevance_for rank posted_at first_seen last_seen journal "
+    fields = ("title score relevance relevance_for rank posted_at first_seen last_seen journal year "
               "journal_citedness preprint review_tagged databanks top_author key_authors keyword_hits "
               "keywords summary abstract link pmid doi arxiv_id openalex_id references sources ids").split()
     assert list(delivered) == list(unsent) == fields
     assert delivered["review_tagged"] is True and delivered["databanks"] == [{"bank": "GEO", "ids": ["GSE1"]}]
     assert unsent["review_tagged"] is False and unsent["databanks"] is None
     assert delivered["top_author"] == author and delivered["key_authors"] == [author]
-    assert delivered["score"] == 0.954 and delivered["relevance"] == 0
+    assert delivered["score"] == 0.954 and delivered["relevance"] == 0 and delivered["year"] == 2025
     assert delivered["posted_at"] and delivered["summary"] == sent["summary"]
     assert unsent["posted_at"] is None and unsent["summary"] is None
     assert unsent["abstract"] == candidate["abstract"] and unsent["score"] == 0

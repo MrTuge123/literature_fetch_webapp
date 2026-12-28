@@ -62,6 +62,7 @@ class WebhookOutput(_Strict):                       # Slack, WeCom
     enabled: bool = False
     webhook_env: str | None = None                  # NAME of the secret holding the URL, never the URL
     chinese_summary: bool = False
+    data_links: bool = False                        # show PubMed's data links (paper.data_links)
 
 
 class EmailOutput(_Strict):
@@ -69,6 +70,7 @@ class EmailOutput(_Strict):
     to: str | list[str] = []
     to_env: str | None = None                       # NAME of a secret with comma-separated addresses
     chinese_summary: bool = False
+    data_links: bool = False
 
 
 class Outputs(_Strict):

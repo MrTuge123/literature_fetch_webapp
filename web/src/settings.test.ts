@@ -69,4 +69,14 @@ describe("settings form", () => {
     expect(formSchema.safeParse({ ...fromApi(saved), max_papers: 11 }).success).toBe(false);
     expect(formSchema.safeParse({ ...fromApi(saved), days_back: Number.NaN }).success).toBe(false);
   });
+
+  it("keeps data links off by default and sends the choice only when on", () => {
+    const form = fromApi(saved); // saved before the setting existed
+    expect(form.delivery.data_links).toBe(false);
+    expect(toApi(form).delivery).toEqual(saved.delivery);
+    form.delivery.data_links = true;
+    const back = toApi(formSchema.parse(form));
+    expect(back.delivery.data_links).toBe(true);
+    expect(fromApi(back).delivery.data_links).toBe(true);
+  });
 });

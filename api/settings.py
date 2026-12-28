@@ -53,6 +53,7 @@ class Delivery(_Strict):
     slack: bool = False                 # needs a webhook saved with PUT /me/webhook
     email: bool = True                  # to the address they signed in with
     chinese_summary: bool = False
+    data_links: bool = False            # PubMed's data links, in the digest and on Past digests
 
 
 class UserSettings(_Strict):
@@ -116,8 +117,9 @@ def to_preferences(user_id, email, s: UserSettings, has_webhook: bool) -> Prefer
         "ranking": s.ranking.model_dump(),
         "outputs": {
             "slack": {"enabled": s.delivery.slack, "webhook_env": webhook_secret(user_id),
-                      "chinese_summary": s.delivery.chinese_summary},
-            "email": {"enabled": s.delivery.email, "to": [email], "chinese_summary": s.delivery.chinese_summary},
+                      "chinese_summary": s.delivery.chinese_summary, "data_links": s.delivery.data_links},
+            "email": {"enabled": s.delivery.email, "to": [email], "chinese_summary": s.delivery.chinese_summary,
+                      "data_links": s.delivery.data_links},
             "wecom": {"enabled": False},
         },
     }
@@ -144,6 +146,7 @@ def from_preferences(p: Preferences, paused=False) -> UserSettings:
         max_papers=min(max(sub.get("max_papers", 5), 1), 10),
         ranking=RankingChoice(**{k: rank[k] for k in RankingChoice.model_fields if k in rank}),
         delivery=Delivery(slack=bool(slack.get("enabled")), email=bool(email.get("enabled")),
-                          chinese_summary=bool(slack.get("chinese_summary") or email.get("chinese_summary"))),
+                          chinese_summary=bool(slack.get("chinese_summary") or email.get("chinese_summary")),
+                          data_links=bool(slack.get("data_links") or email.get("data_links"))),
         paused=paused,
     )

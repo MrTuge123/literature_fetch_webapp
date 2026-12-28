@@ -52,6 +52,17 @@ export default function Digests() {
                 <div className="text-xs text-slate-500">
                   {[p.journal, p.relevance != null ? `relevance ${p.relevance}/10` : null].filter(Boolean).join(" · ")}
                 </div>
+                {!!p.data_links?.length && (
+                  <div className="text-xs text-slate-500">
+                    Data links:{" "}
+                    {p.data_links.map((d, k) => (
+                      <span key={k}>
+                        {k > 0 && " · "}
+                        <a className="text-indigo-700 hover:underline" href={d.url} target="_blank" rel="noreferrer">{d.text}</a>
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {p.summary && <p className="mt-1 whitespace-pre-line text-sm text-slate-700">{p.summary}</p>}
               </li>
             ))}

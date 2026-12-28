@@ -247,14 +247,21 @@ def test_delivery(user, event):
 
 @route("GET", "/me/digests")
 def digests(user, event):
-    """Papers they were sent, grouped by the day they were sent, newest first (last 20 days)."""
+    """Papers they were sent, grouped by the day they were sent, newest first (last 20 days).
+    With the data links setting on, each paper also has data_links: [{text, url}]."""
+    from digest import paper
     store, _, _ = _deps()
+    prefs = store.load_preferences(user.id)
+    outputs = (prefs.to_sub().get("outputs") or {}) if prefs else {}
+    show_data = any((o or {}).get("data_links") for o in outputs.values())
     days = {}
     for r in store.load_history(user.id):
         if r.get("posted_at"):
-            days.setdefault(r["posted_at"], []).append(
-                {"title": r["title"], "link": r.get("link"), "journal": r.get("journal"),
-                 "summary": r.get("summary"), "relevance": r.get("relevance"), "rank": r.get("rank")})
+            p = {"title": r["title"], "link": r.get("link"), "journal": r.get("journal"),
+                 "summary": r.get("summary"), "relevance": r.get("relevance"), "rank": r.get("rank")}
+            if show_data:
+                p["data_links"] = [{"text": t, "url": u} for t, u in paper.data_links(r)]
+            days.setdefault(r["posted_at"], []).append(p)
     return {"digests": [{"date": d, "papers": sorted(ps, key=lambda p: p["rank"] or 0)}
                         for d, ps in sorted(days.items(), reverse=True)[:20]]}
 

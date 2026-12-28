@@ -15,9 +15,9 @@ DAYS = {"week": 7, "month": 30, "three_months": 90, "all": None}
 # Fixed JSONL schema. Do not expose arbitrary storage fields or future additions.
 RANKED_FIELDS = (
     "title", "score", "relevance", "relevance_for", "rank", "posted_at", "first_seen", "last_seen",
-    "journal", "journal_citedness", "preprint", "review_tagged", "databanks", "top_author", "key_authors",
-    "keyword_hits", "keywords", "summary", "abstract", "link", "pmid", "doi", "arxiv_id", "openalex_id",
-    "references", "sources", "ids",
+    "journal", "year", "journal_citedness", "preprint", "review_tagged", "databanks", "top_author",
+    "key_authors", "keyword_hits", "keywords", "summary", "abstract", "link", "pmid", "doi", "arxiv_id",
+    "openalex_id", "references", "sources", "ids",
 )
 
 

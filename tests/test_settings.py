@@ -19,7 +19,8 @@ def test_becomes_full_preferences_with_shared_defaults():
     sub = p.to_sub()
     assert sub["id"] == USER and sub["model"] and sub["provider"]              # from config.yaml
     assert sub["sources"]["pubmed"]["enabled"] and not sub["sources"]["openalex"]["enabled"]
-    assert sub["outputs"]["email"] == {"enabled": True, "to": ["me@umich.edu"], "chinese_summary": False}
+    assert sub["outputs"]["email"] == {"enabled": True, "to": ["me@umich.edu"], "chinese_summary": False,
+                                      "data_links": False}
     assert sub["outputs"]["slack"]["enabled"] is False                          # not chosen
     assert sub["outputs"]["slack"]["webhook_env"] == webhook_secret(USER)
 
@@ -30,7 +31,7 @@ def test_slack_only_with_their_own_webhook():
         to_preferences(USER, "me@umich.edu", s, has_webhook=False)
     sub = to_preferences(USER, "me@umich.edu", s, has_webhook=True).to_sub()
     assert sub["outputs"]["slack"] == {"enabled": True, "webhook_env": "SLACK_WEBHOOK_3f1c_uuid_1234",
-                                       "chinese_summary": False}
+                                       "chinese_summary": False, "data_links": False}
     assert sub["outputs"]["wecom"] == {"enabled": False}
 
 
@@ -66,7 +67,7 @@ def test_review_preference_round_trip(value):
 def test_round_trip_through_preferences():
     s = good(interest="spatial transcriptomics methods", journals=["Nature Methods"], max_papers=3,
              ranking={"key_words": ["GNN"], "min_relevance": 5},
-             delivery={"slack": True, "email": True, "chinese_summary": True}, paused=True)
+             delivery={"slack": True, "email": True, "chinese_summary": True, "data_links": True}, paused=True)
     p = to_preferences(USER, "me@umich.edu", s, has_webhook=True)
     back = from_preferences(p, paused=True)
     assert back.model_dump(exclude={"sources"}) == s.model_dump(exclude={"sources"})

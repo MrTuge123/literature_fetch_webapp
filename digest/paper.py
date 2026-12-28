@@ -5,10 +5,19 @@ whether two records are the same paper, and are what seen/<subscriber>.json reme
 """
 import html
 import re
+from urllib.parse import quote
 
 ARXIV_DOI_PREFIX = "10.48550/arxiv."          # DataCite DOIs arXiv gives every preprint
 MIN_TITLE_KEY = 30                            # shorter titles are too generic to match papers on
 REVIEW_TYPES = {"review", "systematicreview", "scopingreview", "metaanalysis", "networkmetaanalysis"}
+DATA_URLS = (                                 # data links by the ID's shape (see data_links)
+    (r"10\.\d{4,9}/\S+", "https://doi.org/{}"),                           # figshare, Dryad, PDB...
+    (r"NCT\d{8}", "https://clinicaltrials.gov/study/{}"),
+    (r"G(SE|SM|PL|DS)\d+", "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc={}"),
+    (r"PRJ[A-Z]{2}\d+", "https://www.ncbi.nlm.nih.gov/bioproject/{}"),
+    (r"phs\d{6}(\.v\d+\.p\d+)?", "https://www.ncbi.nlm.nih.gov/projects/gap/cgi-bin/study.cgi?study_id={}"),
+    (r"[SED]R[APRSX]\d+", "https://www.ncbi.nlm.nih.gov/sra/{}"),
+)
 
 
 def has_review_type(types):
@@ -134,6 +143,24 @@ def links(p):
         out.append(("arXiv", f"https://arxiv.org/abs/{p['arxiv_id']}"))
     if not out and url(p):
         out.append(("Link", url(p)))
+    return out
+
+
+def data_links(p, most=3):
+    """[(text, url)] for the data PubMed lists with the paper (p["databanks"]), at most `most` per
+    databank. An ID is linked by its shape, because PubMed's bank names aren't always right (a GEO
+    series under RefSeq, PDB entries as DOIs). Other IDs link to the paper's PubMed page, which
+    lists them all."""
+    page, out = url(p), []
+    for d in p.get("databanks") or []:
+        if not d["ids"]:
+            out.append((d["bank"], page))
+        for i in d["ids"][:most]:
+            link = next((t.format(quote(i, safe="/:;()._-")) for shape, t in DATA_URLS
+                         if re.fullmatch(shape, i)), page)
+            out.append((f"{d['bank']} {i if len(i) <= 40 else i[:39] + '…'}", link))
+        if len(d["ids"]) > most:
+            out.append((f"{d['bank']} +{len(d['ids']) - most} more", page))
     return out
 
 

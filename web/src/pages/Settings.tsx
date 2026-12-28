@@ -346,6 +346,15 @@ function SettingsForm({ me }: { me: Me }) {
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" {...register("delivery.chinese_summary")} /> Add a Chinese summary
         </label>
+        <div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" {...register("delivery.data_links")} /> Show data links
+          </label>
+          <p className="ml-6 text-xs text-slate-500">
+            Datasets and trial registrations that PubMed lists for a paper (e.g. GEO, figshare, ClinicalTrials.gov),
+            in your digests and on Past digests. Only papers found through PubMed have them, and most papers list none.
+          </p>
+        </div>
         <Webhook me={me} onRemoved={() => setValue("delivery.slack", false)} />
       </Section>
 

@@ -27,8 +27,8 @@ from email.message import EmailMessage
 from email.utils import formataddr
 
 from digest import env, paper, usage
-from digest.notify.format import (CONNECTIONS_TITLE, ZH_LABEL, connection_lines, date_range, digest_title,
-                                  impact_line, review_label, stats_line, takeaway_lines)
+from digest.notify.format import (CONNECTIONS_TITLE, DATA_LABEL, ZH_LABEL, connection_lines, date_range,
+                                  digest_title, impact_line, review_label, stats_line, takeaway_lines)
 
 NAME = "Email"
 SENDER_NAME = "LitFetch: Paper Digest"
@@ -88,6 +88,16 @@ def _byline_html(p):
             f'padding:1px 8px;margin:2px 0">{review_label(p)}</span></div>')
 
 
+def _data_html(p):
+    links = paper.data_links(p)
+    if not links:
+        return ""
+    items = " · ".join(f'<a href="{html.escape(u)}" style="color:{ACCENT};text-decoration:none">'
+                       f'{html.escape(t)}</a>' for t, u in links)
+    return (f'<div style="color:{MUTED};font-size:12px;line-height:18px;margin-top:3px">'
+            f'{DATA_LABEL}: {items}</div>')
+
+
 def _takeaway_html(p):
     if not p.get("takeaway"):
         return ""
@@ -130,7 +140,7 @@ def _paper_html(i, p):
       <a href="{e(title_url)}" style="color:{INK};font-size:16px;font-weight:600;line-height:22px;
          text-decoration:none">{e(p["title"])}</a>
       <div style="color:{MUTED};font-size:13px;line-height:19px;margin-top:4px">{meta}</div>
-      {_byline_html(p)}
+      {_byline_html(p)}{_data_html(p)}
       <div style="margin-top:8px">{chips}</div>
       {_takeaway_html(p)}
       <p style="color:{INK};font-size:14px;line-height:21px;margin:6px 0 12px">{e(p["summary"])}</p>{zh}
@@ -167,6 +177,8 @@ def build(top, sub, context=None):
     for i, p in enumerate(top, 1):
         byline = " · ".join(filter(None, (_authors(p), review_label(p))))
         text += [f"{i}. {p['title']}", f"   {impact_line(p)}", f"   {byline}"]
+        if paper.data_links(p):
+            text += [f"   {DATA_LABEL}: " + " · ".join(f"{t} <{u}>" for t, u in paper.data_links(p))]
         text += ["   " + line for line in takeaway_lines(p)]
         text += ["", "   " + p["summary"], ""]
         if p.get("summary_zh"):

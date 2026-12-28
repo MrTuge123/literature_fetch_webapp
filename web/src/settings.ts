@@ -33,7 +33,7 @@ export type ApiSettings = {
     min_author_h_index: number;
     min_journal_citedness: number;
   };
-  delivery: { slack: boolean; email: boolean; chinese_summary: boolean };
+  delivery: { slack: boolean; email: boolean; chinese_summary: boolean; data_links?: boolean };
   paused: boolean;
 };
 
@@ -72,7 +72,7 @@ export const formSchema = z
       min_author_h_index: int(0, 200),
       min_journal_citedness: z.number({ error: "enter a number" }).min(0, "at least 0").max(100, "at most 100"),
     }),
-    delivery: z.object({ slack: z.boolean(), email: z.boolean(), chinese_summary: z.boolean() }),
+    delivery: z.object({ slack: z.boolean(), email: z.boolean(), chinese_summary: z.boolean(), data_links: z.boolean() }),
     paused: z.boolean(),
   })
   .superRefine((v, ctx) => {
@@ -108,7 +108,7 @@ export function defaultForm(name = ""): FormValues {
       min_author_h_index: 0,
       min_journal_citedness: 0,
     },
-    delivery: { slack: false, email: true, chinese_summary: false },
+    delivery: { slack: false, email: true, chinese_summary: false, data_links: false },
     paused: false,
   };
 }
@@ -132,7 +132,7 @@ export function fromApi(s: ApiSettings | null, fallbackName = ""): FormValues {
     days_back: s.days_back,
     max_papers: s.max_papers,
     ranking: { ...f.ranking, ...s.ranking },
-    delivery: { ...s.delivery },
+    delivery: { ...f.delivery, ...s.delivery },
     paused: s.paused,
   };
 }
@@ -142,6 +142,7 @@ const orNull = (s: string) => (s.trim() ? s.trim() : null);
 export function toApi(f: FormValues): ApiSettings {
   const sources: ApiSettings["sources"] = {};
   const { preferred_author_roles_only, review_preference, ...ranking } = f.ranking;
+  const { data_links, ...delivery } = f.delivery;
   for (const { key } of SOURCES) {
     sources[key] = { enabled: f.sources[key].enabled, query: orNull(f.sources[key].query) };
   }
@@ -159,7 +160,7 @@ export function toApi(f: FormValues): ApiSettings {
       ...(preferred_author_roles_only && { preferred_author_roles_only }),
       ...(review_preference !== "neutral" && { review_preference }),
     },
-    delivery: { ...f.delivery },
+    delivery: { ...delivery, ...(data_links && { data_links }) }, // sent only when on, like review_preference
     paused: f.paused,
   };
 }
