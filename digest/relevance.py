@@ -25,7 +25,8 @@ _cache = {}                     # (paper key, stamp) -> score (shared by subscri
 
 def wanted(rank):
     """True if this subscriber's ranking uses relevance at all (else no Kimi calls are made)."""
-    return rank.get("relevance_weight", 1.0) > 0 or rank.get("min_relevance", 0) > 0
+    return (rank.get("relevance_weight", 1.0) > 0 or rank.get("min_relevance", 0) > 0
+            or (rank.get("review_min_relevance") or 0) > 0)
 
 
 def stamp(readers, model, thinking):

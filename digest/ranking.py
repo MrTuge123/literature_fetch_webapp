@@ -85,13 +85,28 @@ def score(p, rank):
     return round(mix + credit, 3)
 
 
+MINIMUMS = ("min_relevance", "min_author_h_index", "min_journal_citedness")
+
+
+def minimums(p, rank):
+    """The minimums this paper must meet: a labeled review's own review_min_* replace the
+    article ones where set."""
+    out = {k: rank.get(k, 0) for k in MINIMUMS}
+    if p.get("review_tagged"):
+        out.update({k: rank["review_" + k] for k in MINIMUMS if rank.get("review_" + k) is not None})
+    return out
+
+
 def passes_filters(p, rank):
     if excluded_review(p, rank):
         return False
     if is_preferred_author(p, rank) or is_preferred_journal(p, rank):
         return True
+    least = minimums(p, rank)
     rel = adjusted_relevance(p, rank)
-    if rel is not None and rel < rank.get("min_relevance", 0):
+    if p.get("review_tagged") and rank.get("review_min_relevance") is not None:
+        rel = p.get("relevance")        # a review's own minimum is held to the score shown, before Less/More
+    if rel is not None and rel < least["min_relevance"]:
         return False
     if p["score"] < rank.get("min_score", 0):
         return False
@@ -99,9 +114,9 @@ def passes_filters(p, rank):
         return False
     if not p.get("oa_matched"):
         return rank.get("keep_unmatched", True)
-    return (author_h(p) >= rank.get("min_author_h_index", 0)
+    return (author_h(p) >= least["min_author_h_index"]
             and (p.get("preprint")                # no journal to hold to min_journal_citedness
-                 or journal_citedness(p) >= rank.get("min_journal_citedness", 0)))
+                 or journal_citedness(p) >= least["min_journal_citedness"]))
 
 
 def rank_papers(papers, rank):

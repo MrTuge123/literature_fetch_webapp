@@ -70,6 +70,19 @@ describe("settings form", () => {
     expect(formSchema.safeParse({ ...fromApi(saved), days_back: Number.NaN }).success).toBe(false);
   });
 
+  it("sends reviews' own minimums only when set and restores them", () => {
+    const form = fromApi(saved); // saved before reviews had their own minimums
+    expect(form.ranking.review_min_relevance).toBeNull();
+    expect(toApi(formSchema.parse(form)).ranking).toEqual(saved.ranking);
+    form.ranking.review_min_relevance = 7;
+    form.ranking.review_min_journal_citedness = 5.5;
+    const back = toApi(formSchema.parse(form));
+    expect(back.ranking).toEqual({ ...saved.ranking, review_min_relevance: 7, review_min_journal_citedness: 5.5 });
+    expect(fromApi(back).ranking).toMatchObject({ review_min_relevance: 7, review_min_author_h_index: null });
+    expect(formSchema.safeParse({ ...form, ranking: { ...form.ranking, review_min_relevance: 11 } }).success).toBe(false);
+    expect(formSchema.safeParse({ ...form, ranking: { ...form.ranking, review_min_author_h_index: 2.5 } }).success).toBe(false);
+  });
+
   it("keeps data links off by default and sends the choice only when on", () => {
     const form = fromApi(saved); // saved before the setting existed
     expect(form.delivery.data_links).toBe(false);

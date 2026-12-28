@@ -45,6 +45,10 @@ class RankingChoice(_Strict):
     min_relevance: int = Field(0, ge=0, le=10)
     min_author_h_index: int = Field(0, ge=0, le=200)
     min_journal_citedness: float = Field(0, ge=0, le=100)
+    # Reviews' own minimums (the Advanced section). None = same as articles.
+    review_min_relevance: int | None = Field(None, ge=0, le=10)
+    review_min_author_h_index: int | None = Field(None, ge=0, le=200)
+    review_min_journal_citedness: float | None = Field(None, ge=0, le=100)
 
     _lists = field_validator("preferred_authors", "preferred_journals", "key_words")(_short_list)
 
@@ -114,7 +118,7 @@ def to_preferences(user_id, email, s: UserSettings, has_webhook: bool) -> Prefer
         "max_papers": s.max_papers,
         "journals": s.journals,
         "sources": sources,
-        "ranking": s.ranking.model_dump(),
+        "ranking": s.ranking.model_dump(exclude_none=True),     # unset review minimums aren't stored
         "outputs": {
             "slack": {"enabled": s.delivery.slack, "webhook_env": webhook_secret(user_id),
                       "chinese_summary": s.delivery.chinese_summary, "data_links": s.delivery.data_links},

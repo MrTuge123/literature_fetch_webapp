@@ -40,6 +40,12 @@ export function profileFields(profile: SelectedHistory["data"]["profile"]) {
   if (ranking.review_preference) item("Literature reviews", ranking.review_preference);
   item("Keywords", ranking.key_words.join(", "));
   item("Minimum scores", `Relevance ${ranking.min_relevance}/10, author h-index ${ranking.min_author_h_index}, journal citedness ${ranking.min_journal_citedness}`);
+  const reviews = [
+    ranking.review_min_relevance != null && `relevance ${ranking.review_min_relevance}/10`,
+    ranking.review_min_author_h_index != null && `author h-index ${ranking.review_min_author_h_index}`,
+    ranking.review_min_journal_citedness != null && `journal citedness ${ranking.review_min_journal_citedness}`,
+  ].filter(Boolean);
+  if (reviews.length) item("Minimum scores for reviews", reviews.join(", "));
   return fields;
 }
 

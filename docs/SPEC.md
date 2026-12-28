@@ -283,6 +283,17 @@ The adjusted value can exceed 10. Cached and displayed AI scores stay on the
 original 0–10 scale. Unscored papers receive no adjustment. None excludes tagged
 reviews even for preferred authors or journals, before scoring or summarization.
 
+An **Advanced** section (hidden while None is selected) gives labeled reviews their
+own minimum relevance, author h-index and journal citedness
+(`ranking.review_min_relevance`, `review_min_author_h_index`,
+`review_min_journal_citedness`). A blank box means the same minimum as other papers
+and is not stored; a filled one replaces the article minimum for reviews, so it can be
+stricter or looser. A review's own minimum relevance is checked against the score shown
+(0–10), before Less or More; without one, the adjusted score meets the article minimum
+as above. Preferred authors and journals still bypass all minimums, preprints skip the
+journal minimum, and papers OpenAlex can't match follow `keep_unmatched`. The browser
+sends these only when set, like `review_preference`.
+
 Reviews, systematic and scoping reviews, meta-analyses and network meta-analyses
 are identified from PubMed, Europe PMC, Semantic Scholar and OpenAlex publication
 types. One matching label on a merged paper suffices. Papers without a matching
