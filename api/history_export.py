@@ -15,8 +15,9 @@ DAYS = {"week": 7, "month": 30, "three_months": 90, "all": None}
 # Fixed JSONL schema. Do not expose arbitrary storage fields or future additions.
 RANKED_FIELDS = (
     "title", "score", "relevance", "relevance_for", "rank", "posted_at", "first_seen", "last_seen",
-    "journal", "journal_citedness", "preprint", "top_author", "key_authors", "keyword_hits", "keywords",
-    "summary", "abstract", "link", "pmid", "doi", "arxiv_id", "openalex_id", "references", "sources", "ids",
+    "journal", "journal_citedness", "preprint", "review_tagged", "databanks", "top_author", "key_authors",
+    "keyword_hits", "keywords", "summary", "abstract", "link", "pmid", "doi", "arxiv_id", "openalex_id",
+    "references", "sources", "ids",
 )
 
 
@@ -103,6 +104,8 @@ def _row(key, record):
             "link": link, "sources": record.get("sources") or [],
             "authors": authors, "author_coverage": "byline" if byline else "key" if authors else "unknown",
             "researchers": researchers, "references": record.get("references") or None,
+            # None = saved before these were kept; databanks None also = not found through PubMed.
+            "review_tagged": record.get("review_tagged"), "databanks": record.get("databanks"),
         },
     }
 

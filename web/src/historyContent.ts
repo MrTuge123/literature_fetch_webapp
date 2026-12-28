@@ -31,11 +31,11 @@ export async function selectHistory(history: ResearchHistory, selection: Partial
     id: paperId(p.id), title: p.title,
     ...(include.metadata && {
       authors: p.authors, author_coverage: p.author_coverage, journal: p.journal,
-      publication_date: p.publication_date, year: p.year,
+      publication_date: p.publication_date, year: p.year, review_tagged: p.review_tagged,
     }),
     ...(include.links && {
       aliases: p.aliases, doi: p.doi, pmid: p.pmid, arxiv_id: p.arxiv_id, openalex_id: p.openalex_id,
-      link: p.link, sources: p.sources,
+      link: p.link, sources: p.sources, databanks: p.databanks, // accession numbers identify records too
     }),
     ...(include.citations && include.links && { references: p.references }),
     ...(include.collaborations && { researchers: p.researchers }),

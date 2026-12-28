@@ -20,6 +20,18 @@ def has_review_type(types):
                for label in types or () if isinstance(label, str))
 
 
+def merge_databanks(a, b):
+    """Data links from two records of one paper, as [{"bank": "GEO", "ids": ["GSE1"]}].
+    Only PubMed lists them: None = no PubMed record was read, [] = PubMed lists none."""
+    if a is None and b is None:
+        return None
+    banks = {}
+    for d in (a or []) + (b or []):
+        ids = banks.setdefault(d["bank"], [])
+        ids += [i for i in d["ids"] if i not in ids]
+    return [{"bank": bank, "ids": ids} for bank, ids in banks.items()]
+
+
 def norm_doi(doi):
     """'https://doi.org/10.1/ABC' -> '10.1/abc'"""
     if not doi:
@@ -49,7 +61,8 @@ def norm_title(title):
 
 
 def new(source, title, abstract="", authors=(), journal="", doi=None, pmid=None, arxiv_id=None,
-        openalex_id=None, url=None, keywords=(), co_first=(), preprint=False, publication_types=()):
+        openalex_id=None, url=None, keywords=(), co_first=(), preprint=False, publication_types=(),
+        databanks=None):
     """A paper record. `source` is the display name of the source that found it."""
     arxiv_id = norm_arxiv(arxiv_id)
     doi = norm_doi(doi)
@@ -70,6 +83,7 @@ def new(source, title, abstract="", authors=(), journal="", doi=None, pmid=None,
         "co_first": list(co_first),           # [(position, last name)], PubMed only
         "preprint": bool(preprint),
         "review_tagged": has_review_type(publication_types),
+        "databanks": merge_databanks(databanks, None),   # PubMed only, see merge_databanks
     }
 
 
@@ -128,6 +142,7 @@ def _absorb(a, b):
     a["sources"] += [s for s in b["sources"] if s not in a["sources"]]
     if b.get("review_tagged"):
         a["review_tagged"] = True
+    a["databanks"] = merge_databanks(a.get("databanks"), b.get("databanks"))
     if a["preprint"] and not b["preprint"]:
         a["preprint"] = False
         a["journal"] = b["journal"] or a["journal"]

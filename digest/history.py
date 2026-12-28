@@ -4,7 +4,8 @@ history/<subscriber>.jsonl, one paper per line (JSON Lines).
 - save_history(sid, ranked, posted):  add this run's ranked candidates. A paper that is already
       in the file (any shared PMID, DOI, arXiv ID or title, the same rule as seen/) updates its
       line instead of adding another: the newest run's score, rank and details win, first_seen and
-      posted_at keep the earliest date, and an empty value never replaces a filled one.
+      posted_at keep the earliest date, an empty value never replaces a filled one, and a review
+      label or data link found in any run is kept.
 - load_history(sid):  the records, one per paper, in the order they were first seen.
 
 Also merges one history file into another (the GitHub workflow uses this):
@@ -40,6 +41,8 @@ def record(p, rank, today, posted):
         "year": p.get("year"),                          # publication year (OpenAlex); None = unknown
         "journal_citedness": (p.get("source") or {}).get("citedness"),   # ~ impact factor; None = unknown
         "preprint": p["preprint"],
+        "review_tagged": bool(p.get("review_tagged")),  # a source labels it a review (paper.REVIEW_TYPES)
+        "databanks": p.get("databanks"),                # PubMed's data links (paper.merge_databanks)
         "top_author": p.get("top_author"),              # {id, name, h, role}
         "key_authors": p.get("key_authors", []),        # co-first + corresponding authors, with h-index
         "keyword_hits": p.get("keyword_hits", []),
@@ -71,6 +74,14 @@ def _merge(a, b):
     out["first_seen"] = min(a["first_seen"], b["first_seen"])
     posted = [d for d in (a["posted_at"], b["posted_at"]) if d]
     out["posted_at"] = min(posted) if posted else None
+    # A review label or data link found in either run is kept. Records saved before these
+    # fields existed have neither, which means unknown: don't turn that into False or [].
+    tags = [r["review_tagged"] for r in (a, b) if r.get("review_tagged") is not None]
+    if tags:
+        out["review_tagged"] = any(tags)
+    databanks = paper.merge_databanks(a.get("databanks"), b.get("databanks"))
+    if databanks is not None:
+        out["databanks"] = databanks
     return out
 
 

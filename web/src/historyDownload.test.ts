@@ -20,6 +20,7 @@ function paper(id: string, title: string): Omit<Publication, "id"> {
     openalex_id: "W" + id, title, link: "https://example.org/article_(v1)", sources: ["Source X"],
     journal: "Journal Y", year: 2024, publication_date: null,
     authors: ["Byline Z"], author_coverage: "key", researchers: [], references: null,
+    review_tagged: true, databanks: [{ bank: "GEO", ids: ["GSE" + id] }],
   };
 }
 
@@ -86,8 +87,8 @@ it("omits each optional section independently in both formats", async () => {
   const checks: Record<keyof HistoryContent, RegExp> = {
     summaries: /Original α|\*\*Summary\*\*|"summary"/,
     relevance: /0\/10|"relevance"|\*\*Relevance\*\*/,
-    metadata: /Journal Y|Byline Z|2024|author_coverage/,
-    links: /Source X|10\.1\/|example\.org/,
+    metadata: /Journal Y|Byline Z|2024|author_coverage|review_tagged/,
+    links: /Source X|10\.1\/|example\.org|databanks|GSE/,
     profile: /Private profile|Spatial research|brain AND cells|"profile"/,
     citations: /reference_coverage|"references"|referenced_works|"citation"|## Citations/,
     collaborations: /openalex:A1|"researchers"|coauthorship|## Author collaborations/,

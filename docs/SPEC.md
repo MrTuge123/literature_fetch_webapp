@@ -137,7 +137,7 @@ The same 7, 30 and 90 day presets apply to `last_seen` in UTC. All history also
 includes legacy rows without a ranking date. The store keeps one merged record
 per paper. A null `posted_at` means the paper was never delivered.
 The browser sorts by `first_seen` and rank, then writes one JSON object per line
-in UTF-8 with a final newline. The 25 fields in `api/history_export.py`'s
+in UTF-8 with a final newline. The 27 fields in `api/history_export.py`'s
 `RANKED_FIELDS` are fixed. The file contains no profile, graph or page metadata.
 
 #### Research relationships
@@ -288,6 +288,19 @@ are identified from PubMed, Europe PMC, Semantic Scholar and OpenAlex publicatio
 types. One matching label on a merged paper suffices. Papers without a matching
 label, including arXiv-only entries, are unchanged. Preview applies None using
 search metadata. The weekly job also checks the existing OpenAlex enrichment.
+
+History records keep the label as `review_tagged`, so both export views carry it.
+A label found in any run is kept when records merge. Records saved before the field
+existed have none, and export it as null (unknown).
+
+Records also keep `databanks`, PubMed's data links (its Secondary Source IDs), as
+`[{"bank": "GEO", "ids": ["GSE1"]}]`. They come from the PubMed record the search
+already fetches, so they cost no extra request. `[]` means PubMed lists none, which
+says little: most papers state data availability only in the full text. Null means
+no PubMed record was read: the paper came from another source, or was saved before
+the field existed. A ClinicalTrials.gov entry is a trial registration, not shared data.
+Links found in any run are kept when records merge. The JSON export lists them with
+the links, so excluding links excludes them too.
 
 ## Digest pipeline refactor
 

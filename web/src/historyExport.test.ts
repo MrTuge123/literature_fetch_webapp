@@ -17,7 +17,7 @@ function row(date: string, rank: number, aliases: string[], extra: Partial<Publi
   const publication: Omit<Publication, "id"> = {
     title: "Paper", aliases, journal: null, year: null, publication_date: null, link: null,
     sources: [], authors: [], author_coverage: "unknown", researchers: [], references: null,
-    doi: null, pmid: null, arxiv_id: null, openalex_id: null, ...extra,
+    doi: null, pmid: null, arxiv_id: null, openalex_id: null, review_tagged: null, databanks: null, ...extra,
   };
   return { date, rank, publication, summary: "Original\nsummary", relevance: 0 };
 }
@@ -54,6 +54,19 @@ it("joins aliases across pages before ordering digest entries and preserves dist
   expect(result.digests.map((d) => d.date)).toEqual([early, late]);
   expect(result.digests[1].papers.map((p) => p.publication_id)).toEqual(["pmid:99", "doi:10.1/x"]);
   expect(result.digests[0].papers[0].summary).toBe("Original\nsummary");
+});
+
+it("keeps a review label and every data link when rows of one paper merge", async () => {
+  request.mockResolvedValueOnce({ ...page, records: [
+    row("2026-01-01", 1, ["77"], { pmid: "77", review_tagged: true, databanks: [{ bank: "GEO", ids: ["GSE1"] }] }),
+    row("2026-01-08", 1, ["77"], { pmid: "77", review_tagged: false, databanks: [
+      { bank: "GEO", ids: ["GSE1", "GSE2"] }, { bank: "figshare", ids: ["10.6084/m9.figshare.1"] }] }),
+    row("2026-01-08", 2, ["88"], { pmid: "88" }),
+  ] });
+  const [merged, unknown] = (await loadResearchHistory("all")).publications;
+  expect(merged).toMatchObject({ id: "pmid:77", review_tagged: true, databanks: [
+    { bank: "GEO", ids: ["GSE1", "GSE2"] }, { bank: "figshare", ids: ["10.6084/m9.figshare.1"] }] });
+  expect(unknown).toMatchObject({ id: "pmid:88", review_tagged: null, databanks: null });
 });
 
 it("returns empty collections when there are no deliveries", async () => {

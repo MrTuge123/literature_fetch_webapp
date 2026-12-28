@@ -25,6 +25,9 @@ export type Publication = {
   author_coverage: "byline" | "key" | "unknown";
   researchers: { id: string | null; name: string | null }[];
   references: string[] | null; // OpenAlex work IDs. null = citation data unavailable.
+  review_tagged: boolean | null; // A source labels it a review. null = saved before this was kept.
+  // PubMed's data links. [] = PubMed lists none. null = not found through PubMed, or saved before.
+  databanks: { bank: string; ids: string[] }[] | null;
 };
 
 type Entry = {
@@ -60,6 +63,13 @@ function mergePublication(a: Publication, b: Publication) {
   a.sources = [...new Set([...a.sources, ...b.sources])];
   a.aliases = [...new Set([...a.aliases, ...b.aliases])].sort();
   if (b.references) a.references = [...new Set([...(a.references ?? []), ...b.references])];
+  if (b.review_tagged) a.review_tagged = true;
+  else a.review_tagged ??= b.review_tagged;
+  if (b.databanks) {
+    const banks = new Map((a.databanks ?? []).map((d) => [d.bank, [...d.ids]]));
+    for (const { bank, ids } of b.databanks) banks.set(bank, [...new Set([...(banks.get(bank) ?? []), ...ids])]);
+    a.databanks = [...banks].map(([bank, ids]) => ({ bank, ids }));
+  }
   if (a.author_coverage === "unknown" || (a.author_coverage === "key" && b.author_coverage === "byline")) {
     a.authors = b.authors;
     a.author_coverage = b.author_coverage;
